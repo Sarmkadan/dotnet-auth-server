@@ -27,6 +27,8 @@ builder.Services.AddOptions<DotnetAuthServerOptions>()
     .Bind(builder.Configuration.GetSection("DotnetAuthServer"))
     .ValidateDataAnnotations()
     .ValidateOnStart();
+// Issuer, signing key and token lifetimes; failures name the DotnetAuthServer:AuthServer key to fix.
+builder.Services.AddSingleton<IValidateOptions<DotnetAuthServerOptions>, DotnetAuthServerOptionsValidator>();
 
 builder.Services.AddOptions<WebhookOptions>()
     .Bind(builder.Configuration.GetSection("Webhooks"))
