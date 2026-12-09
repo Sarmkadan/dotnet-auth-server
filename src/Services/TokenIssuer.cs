@@ -6,6 +6,7 @@
 
 namespace DotnetAuthServer.Services;
 
+using System.Diagnostics;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
@@ -64,6 +65,9 @@ public sealed class TokenIssuer : ITokenIssuer
         if (request is null)
             throw new ArgumentNullException(nameof(request));
 
+        using var activity = AuthServerTelemetry.ActivitySource.StartActivity("oauth.token");
+        activity?.SetTag("oauth.grant_type", AuthServerTelemetry.NormalizeGrantType(request.GrantType));
+
         try
         {
             if (!request.IsValid())
@@ -78,7 +82,7 @@ public sealed class TokenIssuer : ITokenIssuer
                     "grant_type is required",
                     400);
 
-            return request.GrantType switch
+            var response = request.GrantType switch
             {
                 Constants.GrantTypes.AuthorizationCode =>
                     await HandleAuthorizationCodeGrantAsync(request, cancellationToken),
@@ -93,14 +97,19 @@ public sealed class TokenIssuer : ITokenIssuer
                     $"Grant type '{request.GrantType}' is not supported",
                     400)
             };
+
+            AuthServerTelemetry.TokensIssued.Add(1, new KeyValuePair<string, object?>("grant_type", request.GrantType));
+            return response;
         }
-        catch (AuthServerException)
+        catch (AuthServerException ex)
         {
+            RecordGrantFailure(activity, ex.ErrorCode);
             throw;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Error handling token request for grant type: {GrantType}", request?.GrantType);
+            RecordGrantFailure(activity, Constants.ErrorCodes.ServerError);
             throw new AuthServerException(
                 Constants.ErrorCodes.ServerError,
                 "Token issuance failed due to server error",
@@ -109,6 +118,12 @@ public sealed class TokenIssuer : ITokenIssuer
                 null,
                 ex);
         }
+    }
+
+    private static void RecordGrantFailure(Activity? activity, string errorCode)
+    {
+        AuthServerTelemetry.GrantsFailed.Add(1, new KeyValuePair<string, object?>("error_code", errorCode));
+        activity?.SetStatus(ActivityStatusCode.Error, errorCode);
     }
 
     /// <summary>
@@ -515,7 +530,7 @@ public sealed class TokenIssuer : ITokenIssuer
             foreach (var role in user.Roles)
                 claims.Add(new Claim(Constants.Claims.Roles, role));
 
-            var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_options.JwtSigningKey));
+            var signingKey = SigningKeyIdentity.CreateSigningKey(_options.JwtSigningKey);
             var credentials = new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256);
 
             var token = new JwtSecurityToken(
@@ -564,7 +579,7 @@ public sealed class TokenIssuer : ITokenIssuer
                 new(Constants.Claims.Scope, string.Join(" ", scopes))
             };
 
-            var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_options.JwtSigningKey));
+            var signingKey = SigningKeyIdentity.CreateSigningKey(_options.JwtSigningKey);
             var credentials = new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256);
 
             var token = new JwtSecurityToken(

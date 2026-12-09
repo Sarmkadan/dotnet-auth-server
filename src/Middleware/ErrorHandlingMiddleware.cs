@@ -6,6 +6,7 @@
 
 namespace DotnetAuthServer.Middleware;
 
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using DotnetAuthServer.Exceptions;
@@ -75,6 +76,7 @@ public sealed class ErrorHandlingMiddleware
     private static Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
         context.Response.ContentType = "application/json";
+        var traceId = ResolveTraceId(context);
 
         if (exception is AuthServerException authException)
         {
@@ -90,6 +92,7 @@ public sealed class ErrorHandlingMiddleware
             }
 
             var errorResponse = authException.ToErrorResponse();
+            errorResponse["trace_id"] = traceId;
             var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
             return context.Response.WriteAsJsonAsync(errorResponse, options);
         }
@@ -100,7 +103,8 @@ public sealed class ErrorHandlingMiddleware
             {
                 { "error", "invalid_request" },
                 { "error_description", exception.Message },
-                { "error_uri", null }
+                { "error_uri", null },
+                { "trace_id", traceId }
             };
             var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
             return context.Response.WriteAsJsonAsync(errorResponse, options);
@@ -112,10 +116,20 @@ public sealed class ErrorHandlingMiddleware
             {
                 { "error", "server_error" },
                 { "error_description", "An internal server error occurred" },
-                { "error_uri", null }
+                { "error_uri", null },
+                { "trace_id", traceId }
             };
             var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
             return context.Response.WriteAsJsonAsync(errorResponse, options);
         }
     }
+
+    /// <summary>
+    /// Correlation id for error bodies: the active trace id when a listener is attached, otherwise the
+    /// request id that <see cref="RequestContextMiddleware"/> sets and echoes in X-Request-Id.
+    /// </summary>
+    private static string ResolveTraceId(HttpContext context) =>
+        Activity.Current?.TraceId.ToString()
+        ?? context.Items["RequestId"] as string
+        ?? context.TraceIdentifier;
 }

@@ -6,12 +6,11 @@
 
 namespace DotnetAuthServer.Handlers;
 
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DotnetAuthServer.Caching;
 using DotnetAuthServer.Configuration;
+using DotnetAuthServer.Security;
 
 /// <summary>
 /// Handler for JSON Web Key Set (JWKS) endpoint per OIDC specification.
@@ -98,13 +97,10 @@ public sealed class JwksHandler
     {
         try
         {
-            // Extract key components from base64-encoded signing key
-            var keyBytes = Convert.FromBase64String(_options.JwtSigningKey);
+            // The kid is the same value written into issued JWT headers (see SigningKeyIdentity).
+            var kid = SigningKeyIdentity.GetKeyId(_options.JwtSigningKey);
 
-            // Create thumbprint of the key
-            var thumbprint = GenerateSha256Thumbprint(keyBytes);
-
-            _logger.LogInformation("Generating JWK from signing key with {Thumbprint}", thumbprint);
+            _logger.LogInformation("Generating JWK from signing key with kid {Kid}", kid);
 
             // NOTE: for symmetric (oct) keys the key material MUST NOT be published -
             // JWKS is a public document. Only the key id / alg / use are exposed so
@@ -113,7 +109,7 @@ public sealed class JwksHandler
             return new JwkKey
             {
                 Kty = "oct",
-                Kid = thumbprint.Substring(0, 16), // Use first 16 chars as key ID
+                Kid = kid,
                 Use = "sig",
                 Alg = _options.JwtAlgorithm ?? "HS256"
             };
@@ -122,22 +118,6 @@ public sealed class JwksHandler
         {
             _logger.LogError(ex, "Error generating JWK from signing key");
             return null;
-        }
-    }
-
-    /// <summary>
-    /// Generates SHA256 thumbprint of key material.
-    /// Useful for key identification without exposing full key.
-    /// </summary>
-    private static string GenerateSha256Thumbprint(byte[] keyData)
-    {
-        using (var sha256 = SHA256.Create())
-        {
-            var hash = sha256.ComputeHash(keyData);
-            return Convert.ToBase64String(hash)
-                .TrimEnd('=')
-                .Replace('+', '-')
-                .Replace('/', '_');
         }
     }
 

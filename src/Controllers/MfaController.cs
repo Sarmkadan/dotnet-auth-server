@@ -9,6 +9,7 @@ namespace DotnetAuthServer.Controllers;
 using Microsoft.AspNetCore.Mvc;
 using DotnetAuthServer.Configuration;
 using DotnetAuthServer.Data.Repositories;
+using DotnetAuthServer.Diagnostics;
 using DotnetAuthServer.Domain.Models;
 using DotnetAuthServer.Exceptions;
 using DotnetAuthServer.Security;
@@ -185,16 +186,21 @@ public sealed class MfaController : ControllerBase
             if (!valid)
             {
                 _totpRateLimiter.RecordFailure(userId);
+                AuthServerTelemetry.MfaChallenges.Add(1, new KeyValuePair<string, object?>("outcome", "invalid_code"));
                 return Unauthorized(ApiResponse.ErrorResponse(
                     Constants.ErrorCodes.InvalidGrant,
                     "Invalid or expired MFA code"));
             }
 
             _totpRateLimiter.RecordSuccess(userId);
+            AuthServerTelemetry.MfaChallenges.Add(1, new KeyValuePair<string, object?>("outcome", "success"));
             return Ok(ApiResponse.SuccessResponse("MFA verification successful"));
         }
         catch (Exception ex)
         {
+            // ThrowIfBlocked raises AuthServerException when the attempt limit is exceeded.
+            var outcome = ex is AuthServerException ? "rate_limited" : "error";
+            AuthServerTelemetry.MfaChallenges.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
             _logger.LogError(ex, "Error verifying MFA for user {UserId}", userId);
             return StatusCode(500, ApiResponse.ErrorResponse(Constants.ErrorCodes.ServerError, ex.Message));
         }

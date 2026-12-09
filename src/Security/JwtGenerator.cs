@@ -34,8 +34,7 @@ public sealed class JwtGenerator
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
-        var keyBytes = Encoding.UTF8.GetBytes(_options.JwtSigningKey);
-        var securityKey = new SymmetricSecurityKey(keyBytes);
+        var securityKey = SigningKeyIdentity.CreateSigningKey(_options.JwtSigningKey);
         _signingCredentials = new SigningCredentials(securityKey, _options.JwtAlgorithm);
     }
 

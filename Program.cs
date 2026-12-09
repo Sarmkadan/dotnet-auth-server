@@ -221,7 +221,7 @@ app.MapGet("/.well-known/openid-configuration", () =>
         scopes_supported = authServerOptions.SupportedScopes,
         response_types_supported = new[] { "code", "token", "id_token", "code id_token", "code token", "id_token token", "code id_token token" },
         subject_types_supported = new[] { "public" },
-        id_token_signing_alg_values_supported = new[] { "HS256", "RS256" },
+        id_token_signing_alg_values_supported = new[] { "HS256" },
         code_challenge_methods_supported = new[] { "plain", "S256" }
     });
 })
