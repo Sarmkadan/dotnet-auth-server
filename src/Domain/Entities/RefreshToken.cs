@@ -21,6 +21,11 @@ public sealed class RefreshToken
     public const string RotationRevocationReason = "Refresh token rotation";
 
     /// <summary>
+    /// Revocation reason recorded on every live member of a family when reuse of a rotated token is detected.
+    /// </summary>
+    public const string ReuseRevocationReason = "Refresh token reuse detected";
+
+    /// <summary>
     /// Unique refresh token identifier
     /// </summary>
     public string TokenId { get; set; } = null!;

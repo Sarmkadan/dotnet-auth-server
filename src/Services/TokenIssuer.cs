@@ -228,6 +228,16 @@ public sealed class TokenIssuer : ITokenIssuer
             if (token.IsRevoked)
             {
                 LogRevokedRefreshTokenPresented(token);
+
+                // Reuse of a rotated token means it was copied before rotation: revoke the whole
+                // family so the attacker's copy and the legitimate client's newest token both die.
+                if (token.RevocationReason == RefreshToken.RotationRevocationReason)
+                {
+                    await RevokeFamilyAsync(token, cancellationToken);
+                    throw new InvalidGrantException(
+                        "Refresh token has been revoked. All tokens for this grant have been invalidated.");
+                }
+
                 throw new InvalidGrantException("Refresh token is invalid or expired");
             }
 
@@ -236,7 +246,7 @@ public sealed class TokenIssuer : ITokenIssuer
             // rejected. Tokens that expired well beyond the window are refused.
             var tolerance = TimeSpan.FromSeconds(_options.ClockSkewToleranceSeconds);
             if (DateTime.UtcNow > token.ExpiresAt.Add(tolerance))
-                throw new InvalidGrantException("Refresh token is invalid or expired");
+                throw new InvalidGrantException("Refresh token has expired.");
 
             // Revoke the old token *before* issuing a new one. This is the
             // rotation lock: any concurrent request presenting the same token will
@@ -297,6 +307,29 @@ public sealed class TokenIssuer : ITokenIssuer
                 null,
                 ex);
         }
+    }
+
+    /// <summary>
+    /// Revokes every live refresh token that belongs to the same rotation family as <paramref name="reused"/>.
+    /// Family membership is scoped by <see cref="RefreshToken.FamilyId"/>, so other authorizations of the same
+    /// user and client are left untouched.
+    /// </summary>
+    private async Task RevokeFamilyAsync(RefreshToken reused, CancellationToken cancellationToken)
+    {
+        var userTokens = await _refreshTokenRepository.GetByUserIdAsync(reused.UserId, cancellationToken);
+        var family = userTokens
+            .Where(t => t.FamilyId == reused.FamilyId && !t.IsRevoked)
+            .ToList();
+
+        foreach (var member in family)
+        {
+            member.Revoke(RefreshToken.ReuseRevocationReason);
+            await _refreshTokenRepository.UpdateAsync(member, cancellationToken);
+        }
+
+        _logger.LogWarning(
+            "Revoked {Count} refresh tokens in family {FamilyId} after reuse of token {TokenId}",
+            family.Count, reused.FamilyId, reused.TokenId);
     }
 
     /// <summary>
