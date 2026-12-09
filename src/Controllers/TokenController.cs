@@ -79,6 +79,12 @@ public sealed class TokenController : ControllerBase
             var response = await _tokenIssuer.HandleTokenRequestAsync(tokenRequest, cancellationToken);
             return Ok(response);
         }
+        catch (AuthServerException)
+        {
+            // Typed OAuth errors (invalid_grant, invalid_client, ...) carry their own status and
+            // are rendered as {"error","error_description"} by ErrorHandlingMiddleware.
+            throw;
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Unhandled error in token endpoint");

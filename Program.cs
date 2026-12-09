@@ -258,3 +258,8 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 
 Console.WriteLine($"Authorization Server starting at {authServerOptions.IssuerUrl}");
 app.Run();
+
+/// <summary>
+/// Composition root marker. Exposes the top-level entry point to <c>WebApplicationFactory&lt;Program&gt;</c> in the integration tests.
+/// </summary>
+public partial class Program { }

@@ -74,6 +74,8 @@ public sealed class LoggingMiddleware
                             stopwatch.ElapsedMilliseconds);
                     }
 
+                    // The pipeline wrote the body at the end of the buffer; rewind before copying it out.
+                    memoryStream.Position = 0;
                     await memoryStream.CopyToAsync(originalBodyStream);
                 }
             }
