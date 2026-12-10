@@ -7,7 +7,6 @@
 namespace DotnetAuthServer.Handlers;
 
 using System.IdentityModel.Tokens.Jwt;
-using System.Text;
 using Microsoft.IdentityModel.Tokens;
 using DotnetAuthServer.Configuration;
 using DotnetAuthServer.Domain.Models;
@@ -46,7 +45,7 @@ public sealed class TokenIntrospectionHandler
         ArgumentNullException.ThrowIfNull(logger);
 
         _tokenHandler = new JwtSecurityTokenHandler();
-        _signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(options.JwtSigningKey));
+        _signingKey = SigningKeyIdentity.CreateSigningKey(options.JwtSigningKey);
         _validationParameters = new TokenValidationParameters
         {
             ValidateIssuerSigningKey = true,
@@ -55,7 +54,7 @@ public sealed class TokenIntrospectionHandler
             ValidIssuer = options.IssuerUrl,
             ValidateAudience = false, // Audience varies by client
             ValidateLifetime = true,
-            ClockSkew = TimeSpan.FromSeconds(5)
+            ClockSkew = options.GetClockSkewTolerance()
         };
         _revokedTokenStore = revokedTokenStore;
         _logger = logger;
@@ -76,6 +75,13 @@ public sealed class TokenIntrospectionHandler
 
         try
         {
+            // ValidateToken throws ArgumentException (not SecurityTokenException) for unreadable input.
+            if (!_tokenHandler.CanReadToken(token))
+            {
+                _logger.LogInformation("Introspection rejected token: unreadable token format");
+                return new IntrospectionResponse { Active = false };
+            }
+
             var principal = _tokenHandler.ValidateToken(token, _validationParameters, out var validatedToken);
 
             if (validatedToken is JwtSecurityToken jwtToken)
@@ -106,9 +112,14 @@ public sealed class TokenIntrospectionHandler
                 return response;
             }
         }
+        catch (SecurityTokenException ex)
+        {
+            // Rejected input is client-controlled and unauthenticated, so log only the exception type.
+            _logger.LogInformation("Introspection rejected token: {ExceptionType}", ex.GetType().Name);
+        }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Token introspection failed for malformed or invalid token");
+            _logger.LogError(ex, "Unexpected error during token introspection");
         }
 
         _logger.LogInformation("IntrospectToken finished with inactive response");

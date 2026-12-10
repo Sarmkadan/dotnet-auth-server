@@ -29,6 +29,14 @@ public sealed class TokenServiceIntegrationTests
     private const string ClientId = "integration-client";
     private const string SigningKeyA = "0123456789abcdef0123456789abcdef";
     private const string SigningKeyB = "fedcba9876543210fedcba9876543210";
+    private const string RejectionPrefix = "Introspection rejected token:";
+
+    // With a kid present, a token whose signature fails verification is reported as either type, depending on key lookup.
+    private static readonly string[] SignatureRejectionTypes =
+    [
+        nameof(SecurityTokenInvalidSignatureException),
+        nameof(SecurityTokenSignatureKeyNotFoundException)
+    ];
 
     private readonly Mock<IClientRepository> _clientRepositoryMock = new();
     private readonly AuthServerOptions _options;
@@ -112,8 +120,7 @@ public sealed class TokenServiceIntegrationTests
 
         // Assert
         result.Active.Should().BeFalse();
-        logger.Exceptions.Should().ContainSingle()
-            .Which.Should().BeAssignableTo<SecurityTokenInvalidSignatureException>();
+        logger.Messages.Should().ContainSingle(m => m.StartsWith(RejectionPrefix) && SignatureRejectionTypes.Any(t => m.EndsWith(t)));
     }
 
     [Fact]
@@ -130,8 +137,7 @@ public sealed class TokenServiceIntegrationTests
 
         // Assert
         result.Active.Should().BeFalse();
-        logger.Exceptions.Should().ContainSingle()
-            .Which.Should().BeAssignableTo<SecurityTokenInvalidSignatureException>();
+        logger.Messages.Should().ContainSingle(m => m.StartsWith(RejectionPrefix) && SignatureRejectionTypes.Any(t => m.EndsWith(t)));
     }
 
     [Fact]
@@ -150,8 +156,7 @@ public sealed class TokenServiceIntegrationTests
 
         // Assert
         result.Active.Should().BeFalse();
-        logger.Exceptions.Should().ContainSingle()
-            .Which.Should().BeAssignableTo<SecurityTokenInvalidSignatureException>();
+        logger.Messages.Should().ContainSingle(m => m.StartsWith(RejectionPrefix) && SignatureRejectionTypes.Any(t => m.EndsWith(t)));
     }
 
     [Fact]
@@ -172,8 +177,7 @@ public sealed class TokenServiceIntegrationTests
 
         // Assert
         result.Active.Should().BeFalse();
-        logger.Exceptions.Should().ContainSingle()
-            .Which.Should().BeAssignableTo<SecurityTokenInvalidIssuerException>();
+        logger.Messages.Should().ContainSingle(m => m.StartsWith(RejectionPrefix) && m.EndsWith(nameof(SecurityTokenInvalidIssuerException)));
     }
 
     [Fact(Skip = "TokenIntrospectionHandler sets ValidateAudience = false, so a token for another audience is accepted. Remove the Skip once audience validation is enabled.")]
@@ -194,8 +198,7 @@ public sealed class TokenServiceIntegrationTests
 
         // Assert
         result.Active.Should().BeFalse();
-        logger.Exceptions.Should().ContainSingle()
-            .Which.Should().BeAssignableTo<SecurityTokenInvalidAudienceException>();
+        logger.Messages.Should().ContainSingle(m => m.StartsWith(RejectionPrefix) && m.EndsWith(nameof(SecurityTokenInvalidAudienceException)));
     }
 
     [Fact]
@@ -216,8 +219,7 @@ public sealed class TokenServiceIntegrationTests
 
         // Assert
         result.Active.Should().BeFalse();
-        logger.Exceptions.Should().ContainSingle()
-            .Which.Should().BeAssignableTo<SecurityTokenExpiredException>();
+        logger.Messages.Should().ContainSingle(m => m.StartsWith(RejectionPrefix) && m.EndsWith(nameof(SecurityTokenExpiredException)));
     }
 
     private static AuthServerOptions CreateOptions(string signingKey) => new()
@@ -276,15 +278,15 @@ public sealed class TokenServiceIntegrationTests
     }
 
     /// <summary>
-    /// Logger that keeps the exceptions it receives, so tests can assert the reason a token was rejected.
-    /// The introspection handler catches validation failures and logs them, so the logged exception is the only
-    /// place the concrete rejection reason is visible.
+    /// Logger that keeps the formatted messages it receives, so tests can assert the reason a token was rejected.
+    /// The introspection handler logs only the rejecting exception's type name, so that name in the message is
+    /// the only place the concrete rejection reason is visible.
     /// </summary>
     private sealed class RecordingLogger : ILogger<TokenIntrospectionHandler>
     {
-        private readonly List<Exception> _exceptions = [];
+        private readonly List<string> _messages = [];
 
-        public IReadOnlyList<Exception> Exceptions => _exceptions;
+        public IReadOnlyList<string> Messages => _messages;
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -292,10 +294,7 @@ public sealed class TokenServiceIntegrationTests
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            if (exception is not null)
-            {
-                _exceptions.Add(exception);
-            }
+            _messages.Add(formatter(state, exception));
         }
     }
 }

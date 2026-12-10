@@ -316,6 +316,74 @@ public sealed class TokenIntrospectionHandlerTests
     }
 
     [Fact]
+    public void IntrospectToken_TokenExpiredWithinClockSkew_ReturnsActiveResponse()
+    {
+        // Arrange - token expired 60 seconds ago, inside the configured 300-second tolerance
+        var options = new AuthServerOptions
+        {
+            IssuerUrl = "https://auth.example.com",
+            JwtSigningKey = "test-key-32-chars-long-123456789012",
+            AccessTokenLifetimeSeconds = 3600,
+            JwtAlgorithm = "HS256",
+            ClockSkewToleranceSeconds = 300
+        };
+        var handler = new TokenIntrospectionHandler(options, new RevokedTokenStore(), new CapturingLogger());
+
+        var signingKey = SigningKeyIdentity.CreateSigningKey(options.JwtSigningKey);
+        var signingCredentials = new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256);
+        var token = new JwtSecurityToken(
+            issuer: options.IssuerUrl,
+            claims: new[] { new Claim("sub", "user-skew"), new Claim("jti", "token-skew") },
+            notBefore: DateTime.UtcNow.AddMinutes(-10),
+            expires: DateTime.UtcNow.AddSeconds(-60),
+            signingCredentials: signingCredentials);
+        var jwt = new JwtSecurityTokenHandler().WriteToken(token);
+
+        // Act
+        var result = handler.IntrospectToken(jwt);
+
+        // Assert
+        result.Active.Should().BeTrue();
+        result.Sub.Should().Be("user-skew");
+    }
+
+    [Fact]
+    public void IntrospectToken_MalformedToken_DoesNotLogAtErrorLevel()
+    {
+        // Arrange - unauthenticated garbage input must not flood Error-level logs
+        var logger = new CapturingLogger();
+        var handler = new TokenIntrospectionHandler(_options, new RevokedTokenStore(), logger);
+
+        // Act
+        var result = handler.IntrospectToken("this.is.not.a.valid.jwt.token.string");
+
+        // Assert
+        result.Active.Should().BeFalse();
+        logger.Entries.Should().NotContain(e => e.Level == LogLevel.Error);
+    }
+
+    private sealed record LogEntry(LogLevel Level, string Message);
+
+    private sealed class CapturingLogger : ILogger<TokenIntrospectionHandler>
+    {
+        public List<LogEntry> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Entries.Add(new LogEntry(logLevel, formatter(state, exception)));
+        }
+    }
+
+    [Fact]
     public void IntrospectionResponse_Properties_InitializedCorrectly()
     {
         // Arrange
