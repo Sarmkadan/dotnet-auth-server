@@ -124,6 +124,22 @@ public class ClientValidationBenchmarks
         var client = await _clientValidationService.ValidateClientAsync("inactive-client", "secret", "client_credentials");
         return client == null;
     }
+
+    /// <summary>
+    /// Benchmarks the performance of the optimized scope string parsing.
+    /// </summary>
+    /// <returns>An enumerable of valid scopes.</returns>
+    [Benchmark]
+    public async Task<IEnumerable<string>> ValidateScopesAsync()
+    {
+        var scopeValidationService = new ScopeValidationService(
+            null,
+            new NullCacheService(),
+            NullLogger<ScopeValidationService>.Instance
+        );
+
+        return await scopeValidationService.ValidateScopesAsync("openid profile email address phone offline_access");
+    }
 }
 
 /// <summary>
