@@ -182,6 +182,22 @@ public sealed class TokenIssuerTests
     }
 
     [Fact]
+    public void ValidateClientSecret_ConfidentialClientWithMalformedHash_ReturnsFalse()
+    {
+        var client = new Client
+        {
+            ClientId = "c1",
+            ClientName = "c1",
+            IsConfidential = true,
+            ClientSecretHash = "not*valid*base64!"
+        };
+
+        var result = _tokenIssuer.ValidateClientSecret(client, "any-secret");
+
+        result.Should().BeFalse();
+    }
+
+    [Fact]
     public void HashClientSecret_SameInput_IsDeterministicAndDiffersForDifferentInput()
     {
         var hash1 = _tokenIssuer.HashClientSecret("secret-a");

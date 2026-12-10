@@ -5,6 +5,7 @@ using DotnetAuthServer.Data.Repositories;
 using DotnetAuthServer.Caching;
 using DotnetAuthServer.Domain.Entities;
 using DotnetAuthServer.Exceptions;
+using DotnetAuthServer.Security;
 using Microsoft.Extensions.Logging;
 using Xunit;
 
@@ -44,7 +45,7 @@ public sealed class ClientValidationServiceTests
             ClientId = clientId,
             IsActive = true,
             IsConfidential = true,
-            ClientSecretHash = clientSecret
+            ClientSecretHash = ClientSecretVerifier.Hash(clientSecret)
         };
 
         _cacheServiceMock.Setup(c => c.GetAsync<Client>(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -94,7 +95,7 @@ public sealed class ClientValidationServiceTests
             ClientId = clientId,
             IsActive = true,
             IsConfidential = true,
-            ClientSecretHash = "correct-secret"
+            ClientSecretHash = ClientSecretVerifier.Hash("correct-secret")
         };
 
         _cacheServiceMock.Setup(c => c.GetAsync<Client>(It.IsAny<string>(), It.IsAny<CancellationToken>()))

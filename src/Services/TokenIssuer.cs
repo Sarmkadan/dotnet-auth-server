@@ -757,8 +757,7 @@ public sealed class TokenIssuer : ITokenIssuer
 
         try
         {
-            var providedHash = HashClientSecret(providedSecret);
-            return providedHash.Equals(client.ClientSecretHash, StringComparison.Ordinal);
+            return ClientSecretVerifier.Verify(providedSecret, client.ClientSecretHash);
         }
         catch (Exception ex)
         {
@@ -772,11 +771,7 @@ public sealed class TokenIssuer : ITokenIssuer
     /// </summary>
     public string HashClientSecret(string secret)
     {
-        using (var sha256 = System.Security.Cryptography.SHA256.Create())
-        {
-            var hash = sha256.ComputeHash(Encoding.UTF8.GetBytes(secret));
-            return Convert.ToBase64String(hash);
-        }
+        return ClientSecretVerifier.Hash(secret);
     }
 
 }

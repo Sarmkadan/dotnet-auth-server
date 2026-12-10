@@ -10,6 +10,7 @@ using DotnetAuthServer.Configuration;
 using DotnetAuthServer.Data.Repositories;
 using DotnetAuthServer.Domain.Entities;
 using DotnetAuthServer.Exceptions;
+using DotnetAuthServer.Security;
 using Microsoft.Extensions.Logging;
 
 /// <summary>
@@ -310,8 +311,7 @@ public sealed class ClientService
             if (string.IsNullOrWhiteSpace(providedSecret))
                 return false;
 
-            var providedHash = HashClientSecret(providedSecret);
-            return providedHash.Equals(client.ClientSecretHash, StringComparison.Ordinal);
+            return ClientSecretVerifier.Verify(providedSecret, client.ClientSecretHash);
         }
         catch (Exception ex)
         {
@@ -378,10 +378,6 @@ public sealed class ClientService
     /// </summary>
     private static string HashClientSecret(string secret)
     {
-        using (var sha256 = System.Security.Cryptography.SHA256.Create())
-        {
-            var hash = sha256.ComputeHash(System.Text.Encoding.UTF8.GetBytes(secret));
-            return Convert.ToBase64String(hash);
-        }
+        return ClientSecretVerifier.Hash(secret);
     }
 }

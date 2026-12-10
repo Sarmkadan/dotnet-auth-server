@@ -11,6 +11,7 @@ using DotnetAuthServer.Data.Repositories;
 using DotnetAuthServer.Domain.Entities;
 using DotnetAuthServer.Exceptions;
 using DotnetAuthServer.Extensions;
+using DotnetAuthServer.Security;
 
 /// <summary>
 /// Service for comprehensive client validation during OAuth2 flows.
@@ -68,8 +69,8 @@ public sealed class ClientValidationService
                 throw new InvalidClientException("Client secret is required");
             }
 
-            // Compare secrets securely (constant-time comparison)
-            if (!SecureStringCompare(clientSecret, client.ClientSecretHash))
+            // Hash the presented secret and compare it to the stored hash in constant time
+            if (!ClientSecretVerifier.Verify(clientSecret, client.ClientSecretHash))
             {
                 _logger.LogWarning("Invalid secret provided for client {ClientId}", clientId);
                 throw new InvalidClientException("Invalid client credentials");
@@ -182,30 +183,5 @@ public sealed class ClientValidationService
         }
 
         return client;
-    }
-
-    /// <summary>
-    /// Compares two strings in constant time to prevent timing attacks.
-    /// </summary>
-    private static bool SecureStringCompare(string? provided, string? stored)
-    {
-        if (string.IsNullOrEmpty(provided) && string.IsNullOrEmpty(stored))
-            return true;
-
-        if (string.IsNullOrEmpty(provided) || string.IsNullOrEmpty(stored))
-            return false;
-
-        // Compare lengths first
-        if (provided.Length != stored.Length)
-            return false;
-
-        // Constant-time comparison
-        int result = 0;
-        for (int i = 0; i < provided.Length; i++)
-        {
-            result |= provided[i] ^ stored[i];
-        }
-
-        return result == 0;
     }
 }
