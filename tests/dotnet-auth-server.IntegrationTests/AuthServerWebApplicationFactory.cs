@@ -44,7 +44,8 @@ public sealed class AuthServerWebApplicationFactory : WebApplicationFactory<Prog
     }
 
     /// <summary>
-    /// Registers the test client and creates the test user through the real <see cref="UserStore"/>.
+    /// Registers the test client and creates the test user. The password is stored as a bcrypt hash,
+    /// the format the password grant verifies; <see cref="UserStore"/> hashes differently.
     /// </summary>
     public async Task SeedAsync()
     {
@@ -61,8 +62,17 @@ public sealed class AuthServerWebApplicationFactory : WebApplicationFactory<Prog
             AllowedScopes = ["openid", "profile"],
         });
 
-        var users = scope.ServiceProvider.GetRequiredService<UserStore>();
-        await users.CreateAsync(Username, "integration-test-user@example.test", Password);
+        var users = scope.ServiceProvider.GetRequiredService<IUserRepository>();
+        await users.CreateAsync(new User
+        {
+            UserId = Guid.NewGuid().ToString(),
+            Username = Username,
+            Email = "integration-test-user@example.test",
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(Password, workFactor: 12),
+            IsActive = true,
+            EmailVerified = false,
+            CreatedAt = DateTime.UtcNow,
+        });
     }
 
     /// <summary>

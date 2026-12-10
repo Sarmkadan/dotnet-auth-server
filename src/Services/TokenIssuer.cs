@@ -26,6 +26,11 @@ using DotnetAuthServer.Security;
 /// </summary>
 public sealed class TokenIssuer : ITokenIssuer
 {
+    // Bcrypt hash of a random secret nobody knows. Checked against when the username is unknown,
+    // so both branches of the password grant do the same bcrypt work. Cost matches UserService.
+    private static readonly string DummyPasswordHash =
+        BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N"), workFactor: 12);
+
     private readonly AuthServerOptions _options;
     private readonly IUserRepository _userRepository;
     private readonly IClientRepository _clientRepository;
@@ -441,8 +446,23 @@ public sealed class TokenIssuer : ITokenIssuer
             // Enforce per-username and per-IP rate limiting before touching the database
             _loginRateLimiter.ThrowIfBlocked(request.Username, request.IpAddress);
 
+            ArgumentNullException.ThrowIfNull(request.ClientId);
+            var client = await _clientRepository.GetActiveClientAsync(request.ClientId, cancellationToken);
+            if (client is null)
+                throw new InvalidClientException("Client not found or inactive");
+
+            if (!client.IsGrantTypeAllowed(Constants.GrantTypes.Password))
+                throw new UnauthorizedClientException("The client is not allowed to use the password grant");
+
             var user = await _userRepository.GetByUsernameAsync(request.Username, cancellationToken);
-            if (user is null || user.IsLocked())
+
+            // Run one bcrypt check on every path so an unknown username takes as long as a wrong password
+            var storedHash = user is not null && !string.IsNullOrEmpty(user.PasswordHash)
+                ? user.PasswordHash
+                : DummyPasswordHash;
+            var passwordMatches = PasswordVerifier.Verify(request.Password, storedHash);
+
+            if (user is null || user.IsLocked() || !passwordMatches)
             {
                 _loginRateLimiter.RecordFailure(request.Username, request.IpAddress);
                 throw new AuthServerException(
@@ -452,9 +472,6 @@ public sealed class TokenIssuer : ITokenIssuer
             }
 
             _loginRateLimiter.RecordSuccess(request.Username);
-
-            ArgumentNullException.ThrowIfNull(request.ClientId);
-            var client = await _clientRepository.GetActiveClientAsync(request.ClientId, cancellationToken);
 
             var scopes = (request.Scope ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var accessToken = GenerateAccessToken(user, request.ClientId, scopes, GetAccessTokenLifetime(client));

@@ -12,6 +12,7 @@ using DotnetAuthServer.Data.Repositories;
 using DotnetAuthServer.Diagnostics;
 using DotnetAuthServer.Domain.Entities;
 using DotnetAuthServer.Exceptions;
+using DotnetAuthServer.Security;
 using DotnetAuthServer.Services;
 using Microsoft.Extensions.Logging;
 
@@ -88,7 +89,7 @@ public sealed class UserService
                     403);
             }
 
-            if (!VerifyPassword(password, user.PasswordHash))
+            if (!PasswordVerifier.Verify(password, user.PasswordHash))
             {
                 user.RecordFailedLogin(_options.FailedLoginAttemptThreshold);
                 await _userRepository.UpdateAsync(user, cancellationToken);
@@ -283,7 +284,7 @@ public sealed class UserService
 
         try
         {
-            if (!VerifyPassword(currentPassword, user.PasswordHash))
+            if (!PasswordVerifier.Verify(currentPassword, user.PasswordHash))
                 throw new AuthServerException(
                     Constants.ErrorCodes.InvalidGrant,
                     "Current password is incorrect",
@@ -425,37 +426,4 @@ public sealed class UserService
     /// </summary>
     private static string HashPassword(string password) =>
         BCrypt.Net.BCrypt.HashPassword(password, workFactor: 12);
-
-    /// <summary>
-    /// Verifies a password against its stored hash.
-    /// Accepts bcrypt hashes; falls back to the legacy unsalted SHA-256 format
-    /// for accounts created before the bcrypt migration.
-    /// </summary>
-    private static bool VerifyPassword(string password, string hash)
-    {
-        if (string.IsNullOrEmpty(hash))
-            return false;
-
-        if (hash.StartsWith("$2", StringComparison.Ordinal))
-        {
-            try
-            {
-                return BCrypt.Net.BCrypt.Verify(password, hash);
-            }
-            catch (BCrypt.Net.SaltParseException)
-            {
-                return false;
-            }
-        }
-
-        // Legacy format: base64(SHA256(password)) written by earlier versions.
-        var sha256Bytes = System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes(password));
-        var storedBytes = new byte[hash.Length];
-        if (!Convert.TryFromBase64String(hash, storedBytes, out var written))
-            return false;
-
-        return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
-            sha256Bytes, storedBytes.AsSpan(0, written));
-    }
 }
