@@ -250,7 +250,10 @@ public sealed class TokenIssuer : ITokenIssuer
             throw new ArgumentNullException(nameof(request));
 
         if (string.IsNullOrWhiteSpace(request.RefreshToken))
-            throw new ArgumentException("Refresh token is required", nameof(request.RefreshToken));
+            throw new AuthServerException(
+                Constants.ErrorCodes.InvalidRequest,
+                "refresh_token is required",
+                400);
 
         try
         {
@@ -259,6 +262,22 @@ public sealed class TokenIssuer : ITokenIssuer
 
             if (token is null)
                 throw new InvalidGrantException("Refresh token is invalid or expired");
+
+            // RFC 6749 6: the refresh token is bound to the client it was issued to. Authenticate that
+            // client before touching the token, so a stolen token presented by another client is rejected
+            // without rotating or revoking anything.
+            var client = await _clientRepository.GetActiveClientAsync(request.ClientId!, cancellationToken);
+            if (client is null)
+                throw new InvalidClientException("Client not found or inactive");
+
+            if (client.IsConfidential && string.IsNullOrWhiteSpace(request.ClientSecret))
+                throw new InvalidClientException("Client secret is required");
+
+            if (client.IsConfidential && !ValidateClientSecret(client, request.ClientSecret))
+                throw new InvalidClientException("Invalid client secret");
+
+            if (!token.ClientId.Equals(request.ClientId, StringComparison.Ordinal))
+                throw new InvalidGrantException("Refresh token was issued to another client");
 
             if (token.IsRevoked)
             {
@@ -283,11 +302,16 @@ public sealed class TokenIssuer : ITokenIssuer
             if (DateTime.UtcNow > token.ExpiresAt.Add(tolerance))
                 throw new InvalidGrantException("Refresh token has expired.");
 
-            // Revoke the old token *before* issuing a new one. This is the
-            // rotation lock: any concurrent request presenting the same token will
-            // find it already revoked and be rejected as a replay.
-            token.Revoke(RefreshToken.RotationRevocationReason);
-            await _refreshTokenRepository.UpdateAsync(token, cancellationToken);
+            // Revoke the old token *before* issuing a new one. The compare-and-revoke is the rotation
+            // lock: of several concurrent requests presenting this token, only one can revoke it. A loser
+            // saw the token as valid but lost the race, which is the same as presenting it after rotation.
+            if (!await _refreshTokenRepository.TryRevokeAsync(
+                    token.TokenId, RefreshToken.RotationRevocationReason, cancellationToken))
+            {
+                await RevokeFamilyAsync(token, cancellationToken);
+                throw new InvalidGrantException(
+                    "Refresh token has been revoked. All tokens for this grant have been invalidated.");
+            }
 
             var user = await _userRepository.GetByIdAsync(token.UserId, cancellationToken);
             if (user is null)
@@ -295,8 +319,6 @@ public sealed class TokenIssuer : ITokenIssuer
                     Constants.ErrorCodes.ServerError,
                     "User not found",
                     500);
-
-            var client = await _clientRepository.GetActiveClientAsync(token.ClientId, cancellationToken);
 
             var scopes = token.GrantedScopes.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var accessToken = GenerateAccessToken(user, token.ClientId, scopes, GetAccessTokenLifetime(client));

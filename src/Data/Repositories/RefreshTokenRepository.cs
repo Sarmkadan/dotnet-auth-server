@@ -35,6 +35,12 @@ public interface IRefreshTokenRepository : IRepository<RefreshToken, string>
     Task<IEnumerable<RefreshToken>> GetValidTokensByUserAsync(string userId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Atomically revokes a token that is not yet revoked. Returns true only for the single caller
+    /// that performs the revocation; returns false, changing nothing, if the token is unknown or already revoked.
+    /// </summary>
+    Task<bool> TryRevokeAsync(string tokenId, string reason, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Revokes all refresh tokens for a user (e.g., after password change)
     /// </summary>
     Task RevokeAllUserTokensAsync(string userId, string reason, CancellationToken cancellationToken = default);
@@ -50,7 +56,8 @@ public interface IRefreshTokenRepository : IRepository<RefreshToken, string>
 /// </summary>
 public sealed class RefreshTokenRepository : IRefreshTokenRepository
 {
-    private readonly ConcurrentDictionary<string, RefreshToken> _tokens = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, RefreshToken> _tokens = new(StringComparer.Ordinal);
+    private readonly object _revokeLock = new();
 
     /// <summary>
     /// Gets a refresh token by its ID, or null if it does not exist.
@@ -129,7 +136,7 @@ public sealed class RefreshTokenRepository : IRefreshTokenRepository
     {
         ArgumentException.ThrowIfNullOrEmpty(tokenHash);
         var token = _tokens.Values.FirstOrDefault(t =>
-            t.TokenHash.Equals(tokenHash, StringComparison.OrdinalIgnoreCase));
+            t.TokenHash.Equals(tokenHash, StringComparison.Ordinal));
         return await Task.FromResult(token);
     }
 
@@ -183,6 +190,24 @@ public sealed class RefreshTokenRepository : IRefreshTokenRepository
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Atomically revokes the token with the given ID. The check and the revocation run under one lock,
+    /// so of several concurrent callers exactly one gets true.
+    /// </summary>
+    public Task<bool> TryRevokeAsync(string tokenId, string reason, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(tokenId);
+        ArgumentException.ThrowIfNullOrEmpty(reason);
+        lock (_revokeLock)
+        {
+            if (!_tokens.TryGetValue(tokenId, out var token) || token.IsRevoked)
+                return Task.FromResult(false);
+
+            token.Revoke(reason);
+            return Task.FromResult(true);
+        }
     }
 
     /// <summary>
