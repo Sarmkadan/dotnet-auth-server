@@ -7,6 +7,7 @@
 namespace DotnetAuthServer.Controllers;
 
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 using DotnetAuthServer.Configuration;
 using DotnetAuthServer.Data.Repositories;
 using DotnetAuthServer.Domain.Models;
@@ -23,6 +24,7 @@ public sealed class AuthorizationController : ControllerBase
     private readonly AuthorizationService _authorizationService;
     private readonly ConsentService _consentService;
     private readonly IUserRepository _userRepository;
+    private readonly IClientRepository _clientRepository;
     private readonly ILogger<AuthorizationController> _logger;
 
     /// <summary>
@@ -32,11 +34,13 @@ public sealed class AuthorizationController : ControllerBase
         AuthorizationService authorizationService,
         ConsentService consentService,
         IUserRepository userRepository,
+        IClientRepository clientRepository,
         ILogger<AuthorizationController> logger)
     {
         _authorizationService = authorizationService;
         _consentService = consentService;
         _userRepository = userRepository;
+        _clientRepository = clientRepository;
         _logger = logger;
     }
 
@@ -97,17 +101,20 @@ public sealed class AuthorizationController : ControllerBase
             _logger.LogWarning("Authorization request error: {ErrorCode} - {Message}",
                 ex.ErrorCode, ex.Message);
 
-            // For authorization errors, redirect to redirect_uri with error parameters
-            if (!string.IsNullOrWhiteSpace(HttpContext.Request.Query["redirect_uri"]))
+            // Redirect errors only to a redirect_uri registered for a resolved client (RFC 6749 4.1.2.1);
+            // otherwise the error is returned directly so the user is never sent to an unregistered URI.
+            if (await IsRegisteredRedirectUriAsync(client_id, redirect_uri, cancellationToken))
             {
-                var redirectUri = HttpContext.Request.Query["redirect_uri"].ToString();
-                var separator = redirectUri.Contains('?') ? "&" : "?";
-                var errorUri = $"{redirectUri}{separator}error={ex.ErrorCode}&error_description={Uri.EscapeDataString(ex.ErrorDescription ?? ex.Message)}";
+                var errorParameters = new Dictionary<string, string?>
+                {
+                    ["error"] = ex.ErrorCode,
+                    ["error_description"] = ex.ErrorDescription ?? ex.Message
+                };
 
-                if (!string.IsNullOrWhiteSpace(HttpContext.Request.Query["state"]))
-                    errorUri += $"&state={HttpContext.Request.Query["state"]}";
+                if (!string.IsNullOrEmpty(state))
+                    errorParameters["state"] = state;
 
-                return Redirect(errorUri);
+                return Redirect(QueryHelpers.AddQueryString(redirect_uri!, errorParameters));
             }
 
             return StatusCode(ex.StatusCode, ex.ToErrorResponse());
@@ -122,6 +129,18 @@ public sealed class AuthorizationController : ControllerBase
             };
             return StatusCode(500, errorResponse);
         }
+    }
+
+    /// <summary>
+    /// Returns true when <paramref name="clientId"/> resolves to an active client that has <paramref name="redirectUri"/> registered.
+    /// </summary>
+    private async Task<bool> IsRegisteredRedirectUriAsync(string? clientId, string? redirectUri, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(redirectUri))
+            return false;
+
+        var client = await _clientRepository.GetActiveClientAsync(clientId, cancellationToken);
+        return client is not null && client.IsRedirectUriValid(redirectUri);
     }
 
     /// <summary>
