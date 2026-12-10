@@ -33,6 +33,12 @@ public interface IAuthorizationGrantRepository : IRepository<AuthorizationGrant,
     /// Deletes expired grants
     /// </summary>
     Task DeleteExpiredAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Atomically marks the grant as used. Returns true only for the single caller that flips it;
+    /// returns false, changing nothing, if the grant is unknown, already used, revoked or expired.
+    /// </summary>
+    Task<bool> TryMarkAsUsedAsync(string grantId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -41,6 +47,7 @@ public interface IAuthorizationGrantRepository : IRepository<AuthorizationGrant,
 public sealed class AuthorizationGrantRepository : IAuthorizationGrantRepository
 {
     private readonly ConcurrentDictionary<string, AuthorizationGrant> _grants = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _redeemLock = new();
 
     /// <summary>
     /// Gets an authorization grant by its ID, or null if it does not exist.
@@ -113,8 +120,24 @@ public sealed class AuthorizationGrantRepository : IAuthorizationGrantRepository
         if (string.IsNullOrEmpty(code))
             throw new ArgumentException("Code cannot be null or empty", nameof(code));
         var grant = _grants.Values.FirstOrDefault(g =>
-            g.Code.Equals(code, StringComparison.OrdinalIgnoreCase));
+            g.Code.Equals(code, StringComparison.Ordinal));
         return await Task.FromResult(grant);
+    }
+
+    /// <summary>
+    /// Atomically marks the grant as used. The check and the flip run under one lock, so of several
+    /// concurrent callers exactly one gets true. Returns false if the grant is unknown or no longer valid.
+    /// </summary>
+    public Task<bool> TryMarkAsUsedAsync(string grantId, CancellationToken cancellationToken = default)
+    {
+        lock (_redeemLock)
+        {
+            if (!_grants.TryGetValue(grantId, out var grant) || !grant.IsValid())
+                return Task.FromResult(false);
+
+            grant.MarkAsUsed();
+            return Task.FromResult(true);
+        }
     }
 
     /// <summary>

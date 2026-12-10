@@ -150,7 +150,7 @@ public sealed class OAuth2EndpointIntegrationTests
         await AssertOAuthErrorAsync(response, HttpStatusCode.BadRequest, "invalid_grant");
     }
 
-    [Fact(Skip = "Server does not check client_id on the authorization_code grant: a code is redeemed under an unknown client_id and a token is issued. RFC 6749 section 5.2 requires invalid_client (401). Remove Skip once TokenIssuer is fixed.")]
+    [Fact]
     public async Task AuthorizationCodeFlow_UnknownClientId_IsRejectedWithInvalidClient()
     {
         // Arrange

@@ -146,13 +146,29 @@ public sealed class TokenIssuer : ITokenIssuer
             if (!request.IsValidForGrantType(Constants.GrantTypes.AuthorizationCode))
                 throw new InvalidGrantException("Authorization code or redirect_uri is missing");
 
-            // IsValidForGrantType() guarantees the code is present
+            // IsValidForGrantType() guarantees the code is present; IsValid() guarantees the client_id is present
             ArgumentNullException.ThrowIfNull(request.Code);
+            ArgumentNullException.ThrowIfNull(request.ClientId);
             var grant = await _grantRepository.GetByCodeAsync(request.Code, cancellationToken);
             if (grant is null || !grant.IsValid())
                 throw new InvalidGrantException("Authorization code is invalid or expired");
 
-            if (!grant.RedirectUri.Equals(request.RedirectUri, StringComparison.OrdinalIgnoreCase))
+            var client = await _clientRepository.GetActiveClientAsync(request.ClientId, cancellationToken);
+            if (client is null)
+                throw new InvalidClientException("Client not found or inactive");
+
+            if (client.IsConfidential && string.IsNullOrWhiteSpace(request.ClientSecret))
+                throw new InvalidClientException("Client secret is required");
+
+            if (client.IsConfidential && !ValidateClientSecret(client, request.ClientSecret))
+                throw new InvalidClientException("Invalid client secret");
+
+            // RFC 6749 4.1.3: a code may only be redeemed by the client it was issued to
+            if (!grant.ClientId.Equals(request.ClientId, StringComparison.Ordinal))
+                throw new InvalidGrantException("Authorization code was issued to another client");
+
+            // RFC 6749 4.1.3: redirect_uri must be identical to the one used in the authorization request
+            if (!grant.RedirectUri.Equals(request.RedirectUri, StringComparison.Ordinal))
                 throw new InvalidGrantException("Redirect URI does not match");
 
             // Validate PKCE if required
@@ -165,8 +181,10 @@ public sealed class TokenIssuer : ITokenIssuer
                         400);
             }
 
-            grant.MarkAsUsed();
-            await _grantRepository.UpdateAsync(grant, cancellationToken);
+            // The IsValid() check above is not enough on its own: a concurrent request can pass it too.
+            // Only one caller may flip the grant to used; the others are rejected here.
+            if (!await _grantRepository.TryMarkAsUsedAsync(grant.GrantId, cancellationToken))
+                throw new InvalidGrantException("Authorization code is invalid or expired");
 
             var user = await _userRepository.GetByIdAsync(grant.UserId, cancellationToken);
             if (user is null)
@@ -174,9 +192,6 @@ public sealed class TokenIssuer : ITokenIssuer
                     Constants.ErrorCodes.ServerError,
                     "User not found",
                     500);
-
-            ArgumentNullException.ThrowIfNull(request.ClientId);
-            var client = await _clientRepository.GetActiveClientAsync(request.ClientId, cancellationToken);
 
             var scopes = grant.GrantedScopes.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var accessToken = GenerateAccessToken(user, request.ClientId, scopes, GetAccessTokenLifetime(client));
