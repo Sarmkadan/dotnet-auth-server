@@ -189,20 +189,7 @@ app.MapControllers();
 // OAuth2 metadata endpoint
 app.MapGet("/.well-known/oauth-authorization-server", () =>
 {
-    return Results.Json(new
-    {
-        issuer = authServerOptions.IssuerUrl,
-        authorization_endpoint = $"{authServerOptions.IssuerUrl}/oauth/authorize",
-        token_endpoint = $"{authServerOptions.IssuerUrl}/oauth/token",
-        revocation_endpoint = $"{authServerOptions.IssuerUrl}/oauth/revoke",
-        introspection_endpoint = $"{authServerOptions.IssuerUrl}/oauth/introspect",
-        userinfo_endpoint = $"{authServerOptions.IssuerUrl}/oauth/userinfo",
-        registration_endpoint = $"{authServerOptions.IssuerUrl}/register",
-        scopes_supported = authServerOptions.SupportedScopes,
-        grant_types_supported = authServerOptions.SupportedGrantTypes,
-        token_endpoint_auth_methods_supported = new[] { "client_secret_basic", "client_secret_post", "none" },
-        code_challenge_methods_supported = new[] { "plain", "S256" }
-    });
+    return Results.Json(DiscoveryDocumentBuilder.BuildOAuthMetadata(authServerOptions));
 })
 .WithName("GetOAuth2Metadata")
 .WithDescription("Returns OAuth2 authorization server metadata");
@@ -210,20 +197,7 @@ app.MapGet("/.well-known/oauth-authorization-server", () =>
 // OIDC metadata endpoint
 app.MapGet("/.well-known/openid-configuration", () =>
 {
-    return Results.Json(new
-    {
-        issuer = authServerOptions.IssuerUrl,
-        authorization_endpoint = $"{authServerOptions.IssuerUrl}/oauth/authorize",
-        token_endpoint = $"{authServerOptions.IssuerUrl}/oauth/token",
-        userinfo_endpoint = $"{authServerOptions.IssuerUrl}/oauth/userinfo",
-        jwks_uri = $"{authServerOptions.IssuerUrl}/.well-known/jwks.json",
-        registration_endpoint = $"{authServerOptions.IssuerUrl}/register",
-        scopes_supported = authServerOptions.SupportedScopes,
-        response_types_supported = new[] { "code", "token", "id_token", "code id_token", "code token", "id_token token", "code id_token token" },
-        subject_types_supported = new[] { "public" },
-        id_token_signing_alg_values_supported = new[] { "HS256" },
-        code_challenge_methods_supported = new[] { "plain", "S256" }
-    });
+    return Results.Json(DiscoveryDocumentBuilder.BuildOpenIdConfiguration(authServerOptions));
 })
 .WithName("GetOpenIdConfiguration")
 .WithDescription("Returns OpenID Connect configuration");
