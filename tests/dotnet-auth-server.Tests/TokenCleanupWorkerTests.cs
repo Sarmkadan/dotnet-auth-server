@@ -216,6 +216,7 @@ public sealed class TokenCleanupWorkerTests
         public Task<IEnumerable<RefreshToken>> GetValidTokensByUserAsync(string userId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<bool> TryRevokeAsync(string tokenId, string reason, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task RevokeAllUserTokensAsync(string userId, string reason, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<int> RevokeFamilyAsync(string familyId, string reason, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class FakeAuthorizationGrantRepository : IAuthorizationGrantRepository

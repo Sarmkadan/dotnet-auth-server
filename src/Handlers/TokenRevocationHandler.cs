@@ -7,16 +7,16 @@
 namespace DotnetAuthServer.Handlers;
 
 using System.IdentityModel.Tokens.Jwt;
-using System.Text;
 using Microsoft.IdentityModel.Tokens;
 using DotnetAuthServer.Configuration;
 using DotnetAuthServer.Data.Repositories;
+using DotnetAuthServer.Domain.Entities;
 using DotnetAuthServer.Security;
 
 /// <summary>
 /// Handler for OAuth2 token revocation (RFC 7009).
 /// Allows clients to revoke tokens they no longer need.
-/// Removes tokens from server-side storage to prevent their use.
+/// Marks refresh tokens revoked (with their rotated descendants) and blacklists access token jti values.
 /// Important for logout flows and compromised token recovery.
 /// </summary>
 public sealed class TokenRevocationHandler
@@ -50,7 +50,8 @@ public sealed class TokenRevocationHandler
     }
 
     /// <summary>
-    /// Revokes a token (typically a refresh token) by removing it from storage.
+    /// Revokes a token (typically a refresh token). A refresh token is kept in storage as revoked, and every live
+    /// token of its family is revoked with it.
     /// Returns success regardless of token existence to prevent information disclosure.
     /// Per RFC 7009, servers MUST respond with 200 OK even for invalid tokens.
     /// </summary>
@@ -89,7 +90,16 @@ public sealed class TokenRevocationHandler
                     return new RevocationResult { Success = true, Revoked = false };
                 }
 
-                await _refreshTokenRepository.DeleteAsync(refreshToken, cancellationToken);
+                // A token already revoked by rotation keeps its reason so that presenting it later is still detected as reuse.
+                if (!refreshToken.IsRevoked)
+                {
+                    refreshToken.Revoke(RefreshToken.RevocationEndpointRevocationReason);
+                    await _refreshTokenRepository.UpdateAsync(refreshToken, cancellationToken);
+                }
+
+                // RFC 7009 section 2.1: the tokens of the same grant (rotated descendants) are revoked too.
+                await _refreshTokenRepository.RevokeFamilyAsync(
+                    refreshToken.FamilyId, RefreshToken.RevocationEndpointRevocationReason, cancellationToken);
                 _logger.LogInformation("Refresh token revoked successfully");
                 return new RevocationResult { Success = true, Revoked = true };
             }
@@ -162,8 +172,7 @@ public sealed class TokenRevocationHandler
             var handler = new JwtSecurityTokenHandler();
             if (!handler.CanReadToken(token)) return false;
 
-            var signingKey = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(_options.JwtSigningKey));
+            var signingKey = SigningKeyIdentity.CreateSigningKey(_options.JwtSigningKey);
 
             handler.ValidateToken(token, new TokenValidationParameters
             {

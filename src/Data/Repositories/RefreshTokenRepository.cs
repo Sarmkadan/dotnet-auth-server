@@ -41,6 +41,13 @@ public interface IRefreshTokenRepository : IRepository<RefreshToken, string>
     Task<bool> TryRevokeAsync(string tokenId, string reason, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Revokes every refresh token in the given rotation family that is not already revoked. Tokens that are
+    /// already revoked keep their original reason, so reuse of a rotated token stays detectable. Returns the
+    /// number of tokens this call revoked.
+    /// </summary>
+    Task<int> RevokeFamilyAsync(string familyId, string reason, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Revokes all refresh tokens for a user (e.g., after password change)
     /// </summary>
     Task RevokeAllUserTokensAsync(string userId, string reason, CancellationToken cancellationToken = default);
@@ -172,6 +179,28 @@ public sealed class RefreshTokenRepository : IRefreshTokenRepository
             t.UserId.Equals(userId, StringComparison.OrdinalIgnoreCase) &&
             t.IsValid()).ToList();
         return await Task.FromResult(tokens);
+    }
+
+    /// <summary>
+    /// Revokes the live members of a rotation family under the same lock as <see cref="TryRevokeAsync"/>.
+    /// </summary>
+    public Task<int> RevokeFamilyAsync(string familyId, string reason, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(familyId);
+        ArgumentException.ThrowIfNullOrEmpty(reason);
+        lock (_revokeLock)
+        {
+            var members = _tokens.Values
+                .Where(t => t.FamilyId.Equals(familyId, StringComparison.Ordinal) && !t.IsRevoked)
+                .ToList();
+
+            foreach (var member in members)
+            {
+                member.Revoke(reason);
+            }
+
+            return Task.FromResult(members.Count);
+        }
     }
 
     /// <summary>

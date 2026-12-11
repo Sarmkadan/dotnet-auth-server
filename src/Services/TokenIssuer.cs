@@ -379,20 +379,12 @@ public sealed class TokenIssuer : ITokenIssuer
     /// </summary>
     private async Task RevokeFamilyAsync(RefreshToken reused, CancellationToken cancellationToken)
     {
-        var userTokens = await _refreshTokenRepository.GetByUserIdAsync(reused.UserId, cancellationToken);
-        var family = userTokens
-            .Where(t => t.FamilyId == reused.FamilyId && !t.IsRevoked)
-            .ToList();
-
-        foreach (var member in family)
-        {
-            member.Revoke(RefreshToken.ReuseRevocationReason);
-            await _refreshTokenRepository.UpdateAsync(member, cancellationToken);
-        }
+        var revoked = await _refreshTokenRepository.RevokeFamilyAsync(
+            reused.FamilyId, RefreshToken.ReuseRevocationReason, cancellationToken);
 
         _logger.LogWarning(
             "Revoked {Count} refresh tokens in family {FamilyId} after reuse of token {TokenId}",
-            family.Count, reused.FamilyId, reused.TokenId);
+            revoked, reused.FamilyId, reused.TokenId);
     }
 
     /// <summary>

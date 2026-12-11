@@ -92,10 +92,10 @@ public sealed class TokenRevocationHandlerTests
     }
 
     /// <summary>
-    /// Tests that a stored refresh token, identified by its SHA-256 hash, is removed and reported as revoked.
+    /// Tests that a stored refresh token, identified by its SHA-256 hash, is marked revoked (not deleted) and reported as revoked.
     /// </summary>
     [Fact]
-    public async Task RevokeTokenAsync_StoredRefreshToken_RemovesTokenAndReturnsRevoked()
+    public async Task RevokeTokenAsync_StoredRefreshToken_MarksTokenRevokedAndReturnsRevoked()
     {
         // Arrange
         const string rawToken = "opaque-refresh-token-value";
@@ -108,7 +108,87 @@ public sealed class TokenRevocationHandlerTests
         // Assert
         result.Success.Should().BeTrue();
         result.Revoked.Should().BeTrue();
-        (await _refreshTokenRepository.GetByIdAsync("rt-1")).Should().BeNull();
+        var stored = await _refreshTokenRepository.GetByIdAsync("rt-1");
+        stored.Should().NotBeNull();
+        stored!.IsRevoked.Should().BeTrue();
+        stored.RevocationReason.Should().Be(RefreshToken.RevocationEndpointRevocationReason);
+    }
+
+    /// <summary>
+    /// Tests that revoking a refresh token also revokes its rotated child, which shares the family, per RFC 7009 section 2.1.
+    /// </summary>
+    [Fact]
+    public async Task RevokeTokenAsync_RefreshTokenWithRotatedChild_RevokesChildToo()
+    {
+        // Arrange
+        const string parentRaw = "parent-refresh-token";
+        var parent = CreateRefreshToken("rt-parent", HashToken(parentRaw), "user-1");
+        await _refreshTokenRepository.CreateAsync(parent);
+        var child = parent.CreateRotatedToken("rt-child", HashToken("child-refresh-token"), DateTime.UtcNow.AddDays(30));
+        await _refreshTokenRepository.CreateAsync(child);
+
+        // Act
+        var result = await _handler.RevokeTokenAsync(parentRaw, "refresh_token");
+
+        // Assert
+        result.Revoked.Should().BeTrue();
+        (await _refreshTokenRepository.GetByIdAsync("rt-parent"))!.IsRevoked.Should().BeTrue();
+        var storedChild = await _refreshTokenRepository.GetByIdAsync("rt-child");
+        storedChild!.IsRevoked.Should().BeTrue();
+        storedChild.RevocationReason.Should().Be(RefreshToken.RevocationEndpointRevocationReason);
+    }
+
+    /// <summary>
+    /// Tests that revoking a live token keeps the reuse audit trail intact: an ancestor already revoked by rotation
+    /// keeps its rotation reason, and a token in a different family is left untouched.
+    /// </summary>
+    [Fact]
+    public async Task RevokeTokenAsync_FamilyWithRotatedAncestor_KeepsRotationReasonAndSparesOtherFamilies()
+    {
+        // Arrange
+        const string liveRaw = "live-refresh-token";
+        var ancestor = CreateRefreshToken("rt-ancestor", HashToken("ancestor-token"), "user-1");
+        await _refreshTokenRepository.CreateAsync(ancestor);
+        var live = ancestor.CreateRotatedToken("rt-live", HashToken(liveRaw), DateTime.UtcNow.AddDays(30));
+        await _refreshTokenRepository.CreateAsync(live);
+        ancestor.Revoke(RefreshToken.RotationRevocationReason);
+
+        var otherFamily = CreateRefreshToken("rt-other", HashToken("other-token"), "user-1");
+        await _refreshTokenRepository.CreateAsync(otherFamily);
+
+        // Act
+        var result = await _handler.RevokeTokenAsync(liveRaw, "refresh_token");
+
+        // Assert
+        result.Revoked.Should().BeTrue();
+        var storedAncestor = await _refreshTokenRepository.GetByIdAsync("rt-ancestor");
+        storedAncestor!.RevocationReason.Should().Be(RefreshToken.RotationRevocationReason);
+        (await _refreshTokenRepository.GetByIdAsync("rt-live"))!.IsRevoked.Should().BeTrue();
+        (await _refreshTokenRepository.GetByIdAsync("rt-other"))!.IsRevoked.Should().BeFalse();
+    }
+
+    /// <summary>
+    /// Tests that a token presented to the revocation endpoint by a client other than the issuing client is left
+    /// untouched, and that its rotated child is not revoked either.
+    /// </summary>
+    [Fact]
+    public async Task RevokeTokenAsync_OtherClientsToken_LeavesTokenAndChildUntouched()
+    {
+        // Arrange
+        const string rawToken = "other-client-refresh-token";
+        var parent = CreateRefreshToken("rt-owned", HashToken(rawToken), "user-1");
+        await _refreshTokenRepository.CreateAsync(parent);
+        var child = parent.CreateRotatedToken("rt-owned-child", HashToken("owned-child"), DateTime.UtcNow.AddDays(30));
+        await _refreshTokenRepository.CreateAsync(child);
+
+        // Act
+        var result = await _handler.RevokeTokenAsync(rawToken, "refresh_token", requestingClientId: "some-other-client");
+
+        // Assert
+        result.Success.Should().BeTrue();
+        result.Revoked.Should().BeFalse();
+        (await _refreshTokenRepository.GetByIdAsync("rt-owned"))!.IsRevoked.Should().BeFalse();
+        (await _refreshTokenRepository.GetByIdAsync("rt-owned-child"))!.IsRevoked.Should().BeFalse();
     }
 
     /// <summary>

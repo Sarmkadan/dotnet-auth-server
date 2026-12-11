@@ -26,6 +26,12 @@ public sealed class RefreshToken
     public const string ReuseRevocationReason = "Refresh token reuse detected";
 
     /// <summary>
+    /// Revocation reason recorded on a token revoked through the revocation endpoint (RFC 7009), and on the
+    /// live members of its family that are revoked with it.
+    /// </summary>
+    public const string RevocationEndpointRevocationReason = "Refresh token revoked via revocation endpoint";
+
+    /// <summary>
     /// Unique refresh token identifier
     /// </summary>
     public string TokenId { get; set; } = null!;
