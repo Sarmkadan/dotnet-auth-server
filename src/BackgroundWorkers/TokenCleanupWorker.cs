@@ -23,6 +23,7 @@ public sealed class TokenCleanupWorker : BackgroundService
     private readonly ILogger<TokenCleanupWorker> _logger;
     private readonly IServiceProvider _serviceProvider;
     private readonly IRevokedTokenStore _revokedTokenStore;
+    private readonly TimeSpan _startupDelay;
     private readonly TimeSpan _cleanupInterval;
 
     /// <summary>
@@ -35,6 +36,24 @@ public sealed class TokenCleanupWorker : BackgroundService
         ILogger<TokenCleanupWorker> logger,
         IServiceProvider serviceProvider,
         IRevokedTokenStore revokedTokenStore)
+        : this(logger, serviceProvider, revokedTokenStore, StartupDelay, DefaultCleanupInterval)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="TokenCleanupWorker"/> class with custom timing, for tests.
+    /// </summary>
+    /// <param name="logger">Logger used to report cleanup progress and errors.</param>
+    /// <param name="serviceProvider">Provider used to create scopes for repository access.</param>
+    /// <param name="revokedTokenStore">Store whose expired revocation entries are purged.</param>
+    /// <param name="startupDelay">Delay before the first cleanup pass; zero starts immediately.</param>
+    /// <param name="cleanupInterval">Delay between the end of one cleanup pass and the start of the next.</param>
+    internal TokenCleanupWorker(
+        ILogger<TokenCleanupWorker> logger,
+        IServiceProvider serviceProvider,
+        IRevokedTokenStore revokedTokenStore,
+        TimeSpan startupDelay,
+        TimeSpan cleanupInterval)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(serviceProvider);
@@ -43,7 +62,8 @@ public sealed class TokenCleanupWorker : BackgroundService
         _logger = logger;
         _serviceProvider = serviceProvider;
         _revokedTokenStore = revokedTokenStore;
-        _cleanupInterval = DefaultCleanupInterval;
+        _startupDelay = startupDelay;
+        _cleanupInterval = cleanupInterval;
     }
 
     /// <summary>
@@ -55,7 +75,7 @@ public sealed class TokenCleanupWorker : BackgroundService
         _logger.LogInformation("Token cleanup worker started");
 
         // Initial delay to allow server startup
-        await Task.Delay(StartupDelay, stoppingToken);
+        await Task.Delay(_startupDelay, stoppingToken);
 
         while (!stoppingToken.IsCancellationRequested)
         {
