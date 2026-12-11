@@ -18,6 +18,7 @@ using DotnetAuthServer.Diagnostics;
 using DotnetAuthServer.Domain.Entities;
 using DotnetAuthServer.Domain.Models;
 using DotnetAuthServer.Exceptions;
+using DotnetAuthServer.Extensions;
 using DotnetAuthServer.Handlers;
 using DotnetAuthServer.Security;
 
@@ -541,20 +542,33 @@ public sealed class TokenIssuer : ITokenIssuer
             if (client.IsConfidential && !ValidateClientSecret(client, request.ClientSecret))
                 throw new InvalidClientException("Invalid client secret");
 
-            var scopes = (request.Scope ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (!client.IsGrantTypeAllowed(Constants.GrantTypes.ClientCredentials))
+                throw new UnauthorizedClientException(
+                    "The client is not authorized to use the client_credentials grant type");
+
+            // Omitted scope defaults to everything the client may request (RFC 6749 section 3.3).
+            var scopes = string.IsNullOrWhiteSpace(request.Scope)
+                ? client.AllowedScopes.Distinct(StringComparer.Ordinal).ToList()
+                : request.Scope.ParseScopes().ToList();
+
+            if (scopes.Any(scope => !client.IsScopeAllowed(scope)))
+                throw new InvalidScopeException(
+                    "The requested scope is not allowed for this client");
+
+            var grantedScope = scopes.JoinScopes();
             var accessToken = GenerateClientCredentialsAccessToken(client, scopes);
 
             _logger.LogInformation(
                 "Client credentials grant successful: client={ClientId}, scopes={Scopes}",
                 request.ClientId,
-                request.Scope);
+                grantedScope);
 
             return new TokenResponse
             {
                 AccessToken = accessToken,
                 TokenType = Constants.TokenTypes.Bearer,
                 ExpiresIn = GetAccessTokenLifetime(client),
-                Scope = request.Scope
+                Scope = grantedScope.Length > 0 ? grantedScope : null
             };
         }
         catch (AuthServerException)

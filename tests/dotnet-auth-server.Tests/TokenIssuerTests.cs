@@ -90,7 +90,9 @@ public sealed class TokenIssuerTests
             ClientId = "client-1",
             ClientName = "Client One",
             IsConfidential = false,
-            IsActive = true
+            IsActive = true,
+            AllowedGrantTypes = [Constants.GrantTypes.ClientCredentials],
+            AllowedScopes = ["read", "write"]
         };
 
         _clientRepositoryMock

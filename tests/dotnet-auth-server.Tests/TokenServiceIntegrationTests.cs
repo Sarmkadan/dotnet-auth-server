@@ -53,7 +53,9 @@ public sealed class TokenServiceIntegrationTests
                 ClientId = ClientId,
                 ClientName = "Integration Client",
                 IsConfidential = false,
-                IsActive = true
+                IsActive = true,
+                AllowedGrantTypes = [Constants.GrantTypes.ClientCredentials],
+                AllowedScopes = ["read"]
             });
 
         _issuer = new TokenIssuer(
