@@ -6,7 +6,8 @@
 
 namespace DotnetAuthServer.Handlers;
 
-using System.Collections.Concurrent;
+using System.Threading;
+using System.Threading.Tasks;
 
 /// <summary>
 /// Handler for OAuth2 Device Flow (RFC 8628).
@@ -15,7 +16,7 @@ using System.Collections.Concurrent;
 /// </summary>
 public sealed class DeviceFlowHandler
 {
-    private readonly ConcurrentDictionary<string, DeviceFlowSession> _sessions = new();
+    private readonly IDeviceFlowSessionStore _sessionStore;
     private readonly ILogger<DeviceFlowHandler> _logger;
 
     private const int DeviceCodeLength = 16;
@@ -44,10 +45,15 @@ public sealed class DeviceFlowHandler
     /// <summary>
     /// Initializes a new instance of the <see cref="DeviceFlowHandler"/> class.
     /// </summary>
+    /// <param name="sessionStore">Store that holds device flow sessions between requests.</param>
     /// <param name="logger">Logger used to record device flow activity.</param>
-    public DeviceFlowHandler(ILogger<DeviceFlowHandler> logger)
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="sessionStore"/> or <paramref name="logger"/> is <c>null</c>.</exception>
+    public DeviceFlowHandler(IDeviceFlowSessionStore sessionStore, ILogger<DeviceFlowHandler> logger)
     {
+        ArgumentNullException.ThrowIfNull(sessionStore);
         ArgumentNullException.ThrowIfNull(logger);
+
+        _sessionStore = sessionStore;
         _logger = logger;
     }
 
@@ -57,10 +63,13 @@ public sealed class DeviceFlowHandler
     /// </summary>
     /// <param name="clientId">Identifier of the client initiating the flow.</param>
     /// <param name="scope">Optional space-delimited list of requested scopes.</param>
+    /// <param name="cancellationToken">Token to cancel the operation.</param>
+    /// <returns>The device code, user code and polling parameters to return to the client.</returns>
     /// <exception cref="ArgumentException"><paramref name="clientId"/> is null or empty.</exception>
-    public DeviceFlowInitiation InitiateFlow(
+    public async Task<DeviceFlowInitiation> InitiateFlowAsync(
         string clientId,
-        string? scope = null)
+        string? scope = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(clientId);
 
@@ -79,7 +88,7 @@ public sealed class DeviceFlowHandler
             LastPolledAt = null
         };
 
-        _sessions.TryAdd(deviceCode, session);
+        await _sessionStore.CreateSessionAsync(session, cancellationToken);
 
         _logger.LogInformation(
             "Device flow initiated: user_code={UserCode} device_code_prefix={DeviceCodePrefix} client={ClientId} expires_in={ExpiresIn}s",
@@ -102,8 +111,10 @@ public sealed class DeviceFlowHandler
     /// </summary>
     /// <param name="userCode">The user-facing code the user entered.</param>
     /// <param name="userId">Identifier of the user granting authorization.</param>
+    /// <param name="cancellationToken">Token to cancel the operation.</param>
+    /// <returns><c>true</c> if the flow was pending and is now approved; otherwise <c>false</c>.</returns>
     /// <exception cref="ArgumentException"><paramref name="userCode"/> or <paramref name="userId"/> is null or empty.</exception>
-    public bool ApproveDeviceFlow(string userCode, string userId)
+    public async Task<bool> ApproveDeviceFlowAsync(string userCode, string userId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(userCode);
         ArgumentException.ThrowIfNullOrEmpty(userId);
@@ -115,7 +126,7 @@ public sealed class DeviceFlowHandler
             return false;
         }
 
-        var session = _sessions.Values.FirstOrDefault(s => s.UserCode == normalizedUserCode);
+        var session = await _sessionStore.GetByUserCodeAsync(normalizedUserCode, cancellationToken);
         if (session is null)
         {
             _logger.LogWarning("Device flow approval failed: user code not found");
@@ -131,6 +142,7 @@ public sealed class DeviceFlowHandler
         session.Status = DeviceFlowStatus.Approved;
         session.UserId = userId;
         session.ApprovedAt = DateTime.UtcNow;
+        await _sessionStore.UpdateSessionAsync(session, cancellationToken);
 
         _logger.LogInformation(
             "Device flow approved: user_code={UserCode} user={UserId}",
@@ -144,8 +156,10 @@ public sealed class DeviceFlowHandler
     /// Denies a device flow authorization.
     /// </summary>
     /// <param name="userCode">The user-facing code the user entered.</param>
+    /// <param name="cancellationToken">Token to cancel the operation.</param>
+    /// <returns><c>true</c> if a matching session was found and denied; otherwise <c>false</c>.</returns>
     /// <exception cref="ArgumentException"><paramref name="userCode"/> is null or empty.</exception>
-    public bool DenyDeviceFlow(string userCode)
+    public async Task<bool> DenyDeviceFlowAsync(string userCode, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(userCode);
 
@@ -156,11 +170,12 @@ public sealed class DeviceFlowHandler
             return false;
         }
 
-        var session = _sessions.Values.FirstOrDefault(s => s.UserCode == normalizedUserCode);
+        var session = await _sessionStore.GetByUserCodeAsync(normalizedUserCode, cancellationToken);
         if (session is null)
             return false;
 
         session.Status = DeviceFlowStatus.Denied;
+        await _sessionStore.UpdateSessionAsync(session, cancellationToken);
 
         _logger.LogInformation("Device flow denied: user_code={UserCode}", userCode);
 
@@ -172,20 +187,23 @@ public sealed class DeviceFlowHandler
     /// Used by the device to check if user has authorized it.
     /// </summary>
     /// <remarks>
-    /// When the session has been approved, this call issues the result and atomically
-    /// removes the session so the device code cannot be redeemed a second time by a
+    /// When the session has been approved, this call issues the result and removes the session
+    /// through the store's atomic remove, so the device code cannot be redeemed a second time by a
     /// concurrent poll (RFC 8628 single-use device code semantics).
     /// </remarks>
-    /// <param name="deviceCode">The device code returned by <see cref="InitiateFlow"/>.</param>
+    /// <param name="deviceCode">The device code returned by <see cref="InitiateFlowAsync"/>.</param>
+    /// <param name="cancellationToken">Token to cancel the operation.</param>
+    /// <returns>The poll result, including any error code the device should act on.</returns>
     /// <exception cref="ArgumentException"><paramref name="deviceCode"/> is null or empty.</exception>
-    public DeviceFlowPollResult PollDeviceFlow(string deviceCode)
+    public async Task<DeviceFlowPollResult> PollDeviceFlowAsync(string deviceCode, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(deviceCode);
 
         _logger.LogDebug("Device flow poll received: device_code_prefix={DeviceCodePrefix}",
             deviceCode.Substring(0, Math.Min(4, deviceCode.Length)));
 
-        if (!_sessions.TryGetValue(deviceCode, out var session))
+        var session = await _sessionStore.GetByDeviceCodeAsync(deviceCode, cancellationToken);
+        if (session is null)
         {
             return new DeviceFlowPollResult
             {
@@ -198,12 +216,11 @@ public sealed class DeviceFlowHandler
 
         if (session.ExpiresAt < now)
         {
-            _sessions.TryRemove(deviceCode, out _);
-            _logger.LogInformation("Expired device flow removed: user_code={UserCode} device_code_prefix={DeviceCodePrefix} client={ClientId}. Active sessions: {Count}",
+            await _sessionStore.RemoveSessionAsync(deviceCode, cancellationToken);
+            _logger.LogInformation("Expired device flow removed: user_code={UserCode} device_code_prefix={DeviceCodePrefix} client={ClientId}",
                 session.UserCode,
                 session.DeviceCode.Substring(0, Math.Min(4, session.DeviceCode.Length)),
-                session.ClientId,
-                _sessions.Count);
+                session.ClientId);
             return new DeviceFlowPollResult
             {
                 Status = DeviceFlowStatus.Expired,
@@ -228,9 +245,9 @@ public sealed class DeviceFlowHandler
 
         if (session.Status == DeviceFlowStatus.Approved)
         {
-            // Single-use redemption: only the poll that wins this race removes the
-            // session and returns the tokens; any concurrent poll sees it as gone.
-            if (!_sessions.TryRemove(deviceCode, out var removedSession))
+            // Single-use redemption: only the poll whose remove succeeds issues the tokens;
+            // any concurrent poll sees the session as gone.
+            if (!await _sessionStore.RemoveSessionAsync(deviceCode, cancellationToken))
             {
                 return new DeviceFlowPollResult
                 {
@@ -240,21 +257,21 @@ public sealed class DeviceFlowHandler
             }
 
             _logger.LogInformation("Device flow redeemed: user_code={UserCode} device_code_prefix={DeviceCodePrefix} client={ClientId}",
-                removedSession.UserCode,
-                removedSession.DeviceCode.Substring(0, Math.Min(4, removedSession.DeviceCode.Length)),
-                removedSession.ClientId);
+                session.UserCode,
+                session.DeviceCode.Substring(0, Math.Min(4, session.DeviceCode.Length)),
+                session.ClientId);
 
             return new DeviceFlowPollResult
             {
-                Status = removedSession.Status,
-                UserId = removedSession.UserId,
-                Scope = removedSession.Scope
+                Status = session.Status,
+                UserId = session.UserId,
+                Scope = session.Scope
             };
         }
 
         if (session.Status is DeviceFlowStatus.Denied)
         {
-            _sessions.TryRemove(deviceCode, out _);
+            await _sessionStore.RemoveSessionAsync(deviceCode, cancellationToken);
         }
 
         return new DeviceFlowPollResult
@@ -269,11 +286,12 @@ public sealed class DeviceFlowHandler
     /// Removes a device flow session, e.g. after a client abandons the flow.
     /// </summary>
     /// <param name="deviceCode">The device code identifying the session to remove.</param>
+    /// <param name="cancellationToken">Token to cancel the operation.</param>
     /// <exception cref="ArgumentException"><paramref name="deviceCode"/> is null or empty.</exception>
-    public void CompleteDeviceFlow(string deviceCode)
+    public async Task CompleteDeviceFlowAsync(string deviceCode, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(deviceCode);
-        _sessions.TryRemove(deviceCode, out _);
+        await _sessionStore.RemoveSessionAsync(deviceCode, cancellationToken);
     }
 
     /// <summary>

@@ -8,6 +8,8 @@ namespace DotnetAuthServer.Security;
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
 using DotnetAuthServer.Configuration;
 using DotnetAuthServer.Exceptions;
 
@@ -16,7 +18,7 @@ using DotnetAuthServer.Exceptions;
 /// counter and temporarily blocks callers that exceed the configured threshold.
 /// This mitigates brute-force and credential-stuffing attacks on the password grant endpoint.
 /// </summary>
-public sealed class LoginRateLimiter : IDisposable
+public sealed class LoginRateLimiter : ILoginRateLimiter
 {
     private readonly AuthServerOptions _options;
     private readonly ILogger<LoginRateLimiter> _logger;
@@ -53,6 +55,31 @@ public sealed class LoginRateLimiter : IDisposable
         _cleanupInterval = TimeSpan.FromMinutes(Math.Max(1, _options.AccountLockoutDurationMinutes / 2.0));
         _cleanupTimer = new Timer(CleanupStaleBuckets, null, _cleanupInterval, _cleanupInterval);
     }
+
+    #region ILoginRateLimiter Implementation
+
+    /// <inheritdoc />
+    public Task ThrowIfBlockedAsync(string? username, string? ipAddress, CancellationToken cancellationToken = default)
+    {
+        ThrowIfBlocked(username, ipAddress);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task RecordFailureAsync(string? username, string? ipAddress, CancellationToken cancellationToken = default)
+    {
+        RecordFailure(username, ipAddress);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task RecordSuccessAsync(string? username, CancellationToken cancellationToken = default)
+    {
+        RecordSuccess(username);
+        return Task.CompletedTask;
+    }
+
+    #endregion
 
     /// <summary>
     /// Throws <see cref="AuthServerException"/> (429) if the username or IP is currently

@@ -36,7 +36,7 @@ public sealed class TokenIssuer : ITokenIssuer
     private readonly IClientRepository _clientRepository;
     private readonly IAuthorizationGrantRepository _grantRepository;
     private readonly IRefreshTokenRepository _refreshTokenRepository;
-    private readonly LoginRateLimiter _loginRateLimiter;
+    private readonly ILoginRateLimiter _loginRateLimiter;
     private readonly ILogger<TokenIssuer> _logger;
 
     /// <summary>
@@ -48,7 +48,7 @@ public sealed class TokenIssuer : ITokenIssuer
         IClientRepository clientRepository,
         IAuthorizationGrantRepository grantRepository,
         IRefreshTokenRepository refreshTokenRepository,
-        LoginRateLimiter loginRateLimiter,
+        ILoginRateLimiter loginRateLimiter,
         ILogger<TokenIssuer> logger)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
@@ -481,7 +481,7 @@ public sealed class TokenIssuer : ITokenIssuer
         try
         {
             // Enforce per-username and per-IP rate limiting before touching the database
-            _loginRateLimiter.ThrowIfBlocked(request.Username, request.IpAddress);
+            await _loginRateLimiter.ThrowIfBlockedAsync(request.Username, request.IpAddress, cancellationToken);
 
             ArgumentNullException.ThrowIfNull(request.ClientId);
             var client = await _clientRepository.GetActiveClientAsync(request.ClientId, cancellationToken);
@@ -501,14 +501,14 @@ public sealed class TokenIssuer : ITokenIssuer
 
             if (user is null || user.IsLocked() || !passwordMatches)
             {
-                _loginRateLimiter.RecordFailure(request.Username, request.IpAddress);
+                await _loginRateLimiter.RecordFailureAsync(request.Username, request.IpAddress, cancellationToken);
                 throw new AuthServerException(
                     Constants.ErrorCodes.InvalidGrant,
                     "Invalid credentials",
                     400);
             }
 
-            _loginRateLimiter.RecordSuccess(request.Username);
+            await _loginRateLimiter.RecordSuccessAsync(request.Username, cancellationToken);
 
             var scopes = (request.Scope ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var accessToken = GenerateAccessToken(user, request.ClientId, scopes, GetAccessTokenLifetime(client));

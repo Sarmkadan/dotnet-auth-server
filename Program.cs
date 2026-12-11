@@ -76,9 +76,13 @@ builder.Services.AddScoped<ConsentService>(sp =>
     ));
 
 // Security
+// TokenIntrospectionHandler.IntrospectToken is synchronous and still needs the concrete store,
+// so the singleton is registered once and forwarded to the interface.
 builder.Services.AddSingleton<RevokedTokenStore>();
-builder.Services.AddSingleton<LoginRateLimiter>();
+builder.Services.AddSingleton<IRevokedTokenStore>(sp => sp.GetRequiredService<RevokedTokenStore>());
+builder.Services.AddSingleton<ILoginRateLimiter, LoginRateLimiter>();
 builder.Services.AddSingleton<TotpRateLimiter>();
+builder.Services.AddSingleton<IDeviceFlowSessionStore, DeviceFlowSessionStore>();
 
 // Phase 2 Services
 builder.Services.AddSingleton<ICacheService, MemoryCacheService>();

@@ -22,7 +22,7 @@ public sealed class TokenCleanupWorker : BackgroundService
 
     private readonly ILogger<TokenCleanupWorker> _logger;
     private readonly IServiceProvider _serviceProvider;
-    private readonly RevokedTokenStore _revokedTokenStore;
+    private readonly IRevokedTokenStore _revokedTokenStore;
     private readonly TimeSpan _cleanupInterval;
 
     /// <summary>
@@ -34,7 +34,7 @@ public sealed class TokenCleanupWorker : BackgroundService
     public TokenCleanupWorker(
         ILogger<TokenCleanupWorker> logger,
         IServiceProvider serviceProvider,
-        RevokedTokenStore revokedTokenStore)
+        IRevokedTokenStore revokedTokenStore)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(serviceProvider);
@@ -63,7 +63,7 @@ public sealed class TokenCleanupWorker : BackgroundService
             {
                 await CleanupExpiredTokensAsync(stoppingToken);
                 await CleanupExpiredGrantsAsync(stoppingToken);
-                _revokedTokenStore.PurgeExpired();
+                await _revokedTokenStore.PurgeExpiredAsync(stoppingToken);
             }
             catch (Exception ex)
             {

@@ -29,7 +29,7 @@ using DotnetAuthServer.Services;
 public sealed class UserinfoController : ControllerBase
 {
     private readonly UserinfoHandler _userinfoHandler;
-    private readonly RevokedTokenStore _revokedTokenStore;
+    private readonly IRevokedTokenStore _revokedTokenStore;
     private readonly ITokenValidator _tokenValidator;
     private readonly ILogger<UserinfoController> _logger;
 
@@ -38,7 +38,7 @@ public sealed class UserinfoController : ControllerBase
     /// </summary>
     public UserinfoController(
         UserinfoHandler userinfoHandler,
-        RevokedTokenStore revokedTokenStore,
+        IRevokedTokenStore revokedTokenStore,
         ITokenValidator tokenValidator,
         ILogger<UserinfoController> logger)
     {
@@ -112,7 +112,7 @@ public sealed class UserinfoController : ControllerBase
 
             // Check if token is revoked
             var jti = jwtToken.Id;
-            if (!string.IsNullOrWhiteSpace(jti) && _revokedTokenStore.IsRevoked(jti))
+            if (!string.IsNullOrWhiteSpace(jti) && await _revokedTokenStore.IsRevokedAsync(jti, cancellationToken))
             {
                 _logger.LogWarning("Userinfo request with revoked token jti={Jti}", jti);
                 Response.Headers.WWWAuthenticate = $"error=\"invalid_token\", error_description=\"Token has been revoked\"";

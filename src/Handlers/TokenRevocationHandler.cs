@@ -23,7 +23,7 @@ public sealed class TokenRevocationHandler
 {
     private readonly IRefreshTokenRepository _refreshTokenRepository;
     private readonly IAuthorizationGrantRepository _grantRepository;
-    private readonly RevokedTokenStore _revokedTokenStore;
+    private readonly IRevokedTokenStore _revokedTokenStore;
     private readonly AuthServerOptions _options;
     private readonly ILogger<TokenRevocationHandler> _logger;
 
@@ -38,7 +38,7 @@ public sealed class TokenRevocationHandler
     public TokenRevocationHandler(
         IRefreshTokenRepository refreshTokenRepository,
         IAuthorizationGrantRepository grantRepository,
-        RevokedTokenStore revokedTokenStore,
+        IRevokedTokenStore revokedTokenStore,
         AuthServerOptions options,
         ILogger<TokenRevocationHandler> logger)
     {
@@ -82,7 +82,7 @@ public sealed class TokenRevocationHandler
             // Try to revoke as an access token by extracting and blacklisting its jti
             if (TryExtractJti(token, out var jti, out var tokenExpiry))
             {
-                _revokedTokenStore.Revoke(jti!, tokenExpiry);
+                await _revokedTokenStore.RevokeAsync(jti!, tokenExpiry, cancellationToken);
                 _logger.LogInformation("Access token (jti={Jti}) added to revocation list", jti);
                 return new RevocationResult { Success = true, Revoked = true };
             }

@@ -11,6 +11,8 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.Metrics;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 /// <summary>
 /// In‑memory store for revoked JWT IDs (jti claims) and refresh‑token families.
@@ -19,7 +21,7 @@ using System.Linq;
 /// Entries are self‑expiring: once the original token's expiry passes, the entry
 /// is pruned on the next access so the store stays bounded.
 /// </summary>
-public sealed class RevokedTokenStore
+public sealed class RevokedTokenStore : IRevokedTokenStore
 {
     // jti → original token expiry (UTC) for revoked tokens
     private readonly ConcurrentDictionary<string, (DateTime tokenExpiresAt, object? value)> _revokedJtis =
@@ -300,6 +302,74 @@ public sealed class RevokedTokenStore
     {
         return _revokedJtis.Count;
     }
+
+    #region IRevokedTokenStore Implementation
+
+    /// <inheritdoc />
+    public Task RegisterTokenAsync(string jti, DateTime expiresAt, string familyId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(jti);
+        ArgumentException.ThrowIfNullOrEmpty(familyId);
+
+        RegisterToken(jti, expiresAt, familyId);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task RevokeAsync(string jti, DateTime tokenExpiresAt, string familyId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(jti);
+        ArgumentException.ThrowIfNullOrEmpty(familyId);
+
+        Revoke(jti, tokenExpiresAt, familyId);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task RevokeAsync(string jti, DateTime tokenExpiresAt, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(jti);
+
+        Revoke(jti, tokenExpiresAt);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task RevokeFamilyAsync(string familyId, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(familyId);
+
+        RevokeFamily(familyId);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task<bool> IsRevokedAsync(string jti, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(jti);
+
+        return Task.FromResult(IsRevoked(jti));
+    }
+
+    /// <inheritdoc />
+    public Task PurgeExpiredAsync(CancellationToken cancellationToken = default)
+    {
+        PurgeExpired();
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task RemoveExpiredAsync(DateTime now, CancellationToken cancellationToken = default)
+    {
+        RemoveExpired(now);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task<int> GetCountAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(Count());
+
+    #endregion
 
     private void UpdateMetrics()
     {
