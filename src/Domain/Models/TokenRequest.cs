@@ -57,6 +57,11 @@ public sealed class TokenRequest
     public string? Scope { get; set; }
 
     /// <summary>
+    /// Device code (for the device authorization grant, RFC 8628)
+    /// </summary>
+    public string? DeviceCode { get; set; }
+
+    /// <summary>
     /// PKCE code verifier
     /// </summary>
     public string? CodeVerifier { get; set; }
@@ -119,6 +124,7 @@ public sealed class TokenRequest
                                    !string.IsNullOrWhiteSpace(RedirectUri),
             "refresh_token" => !string.IsNullOrWhiteSpace(RefreshToken),
             "client_credentials" => true,
+            "urn:ietf:params:oauth:grant-type:device_code" => !string.IsNullOrWhiteSpace(DeviceCode),
             "password" => !string.IsNullOrWhiteSpace(Username) &&
                          !string.IsNullOrWhiteSpace(Password),
             "urn:ietf:params:oauth:grant-type:token-exchange" =>

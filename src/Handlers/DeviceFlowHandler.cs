@@ -192,10 +192,17 @@ public sealed class DeviceFlowHandler
     /// concurrent poll (RFC 8628 single-use device code semantics).
     /// </remarks>
     /// <param name="deviceCode">The device code returned by <see cref="InitiateFlowAsync"/>.</param>
+    /// <param name="clientId">
+    /// Client presenting the poll. When not <c>null</c>, it must match the client that initiated the flow;
+    /// a mismatch is reported as <c>invalid_device_code</c> without consuming or throttling the session.
+    /// </param>
     /// <param name="cancellationToken">Token to cancel the operation.</param>
     /// <returns>The poll result, including any error code the device should act on.</returns>
     /// <exception cref="ArgumentException"><paramref name="deviceCode"/> is null or empty.</exception>
-    public async Task<DeviceFlowPollResult> PollDeviceFlowAsync(string deviceCode, CancellationToken cancellationToken = default)
+    public async Task<DeviceFlowPollResult> PollDeviceFlowAsync(
+        string deviceCode,
+        string? clientId = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(deviceCode);
 
@@ -203,7 +210,7 @@ public sealed class DeviceFlowHandler
             deviceCode.Substring(0, Math.Min(4, deviceCode.Length)));
 
         var session = await _sessionStore.GetByDeviceCodeAsync(deviceCode, cancellationToken);
-        if (session is null)
+        if (session is null || (clientId is not null && !string.Equals(session.ClientId, clientId, StringComparison.Ordinal)))
         {
             return new DeviceFlowPollResult
             {

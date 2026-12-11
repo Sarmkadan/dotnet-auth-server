@@ -222,6 +222,7 @@ public static class AuthServerOptionsValidation
             Constants.GrantTypes.Implicit => true,
             Constants.GrantTypes.Hybrid => true,
             Constants.GrantTypes.TokenExchange => true,
+            Constants.GrantTypes.DeviceCode => true,
             _ => false
         };
     }
@@ -232,6 +233,6 @@ public static class AuthServerOptionsValidation
     /// <returns>A string containing all valid grant types.</returns>
     private static string GetValidGrantTypes()
     {
-        return $"{Constants.GrantTypes.AuthorizationCode}, {Constants.GrantTypes.RefreshToken}, {Constants.GrantTypes.ClientCredentials}, {Constants.GrantTypes.Password}, {Constants.GrantTypes.Implicit}, {Constants.GrantTypes.Hybrid}, {Constants.GrantTypes.TokenExchange}";
+        return $"{Constants.GrantTypes.AuthorizationCode}, {Constants.GrantTypes.RefreshToken}, {Constants.GrantTypes.ClientCredentials}, {Constants.GrantTypes.Password}, {Constants.GrantTypes.Implicit}, {Constants.GrantTypes.Hybrid}, {Constants.GrantTypes.TokenExchange}, {Constants.GrantTypes.DeviceCode}";
     }
 }

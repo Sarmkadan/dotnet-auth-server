@@ -1,5 +1,6 @@
 using Moq;
 using FluentAssertions;
+using DotnetAuthServer.Handlers;
 using DotnetAuthServer.Services;
 using DotnetAuthServer.Configuration;
 using DotnetAuthServer.Data.Repositories;
@@ -47,7 +48,8 @@ public sealed class TokenIssuerTests
             _grantRepositoryMock.Object,
             _refreshTokenRepositoryMock.Object,
             _loginRateLimiter,
-            Mock.Of<ILogger<TokenIssuer>>());
+            Mock.Of<ILogger<TokenIssuer>>(),
+            new DeviceFlowHandler(new DeviceFlowSessionStore(), Mock.Of<ILogger<DeviceFlowHandler>>()));
     }
 
     [Fact]

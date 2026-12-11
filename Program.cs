@@ -103,7 +103,7 @@ builder.Services.AddScoped<TokenIntrospectionHandler>();
 builder.Services.AddScoped<TokenRevocationHandler>();
 builder.Services.AddScoped<UserinfoHandler>();
 builder.Services.AddScoped<ScopeMetadataHandler>();
-builder.Services.AddScoped<DeviceFlowHandler>();
+builder.Services.AddSingleton<DeviceFlowHandler>();
 builder.Services.AddScoped<JwksHandler>();
 builder.Services.AddScoped<RequestValidationHandler>();
 

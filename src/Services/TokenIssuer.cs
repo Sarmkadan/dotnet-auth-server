@@ -37,6 +37,7 @@ public sealed class TokenIssuer : ITokenIssuer
     private readonly IAuthorizationGrantRepository _grantRepository;
     private readonly IRefreshTokenRepository _refreshTokenRepository;
     private readonly ILoginRateLimiter _loginRateLimiter;
+    private readonly DeviceFlowHandler _deviceFlowHandler;
     private readonly ILogger<TokenIssuer> _logger;
 
     /// <summary>
@@ -49,7 +50,8 @@ public sealed class TokenIssuer : ITokenIssuer
         IAuthorizationGrantRepository grantRepository,
         IRefreshTokenRepository refreshTokenRepository,
         ILoginRateLimiter loginRateLimiter,
-        ILogger<TokenIssuer> logger)
+        ILogger<TokenIssuer> logger,
+        DeviceFlowHandler deviceFlowHandler)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
@@ -58,6 +60,7 @@ public sealed class TokenIssuer : ITokenIssuer
         _refreshTokenRepository = refreshTokenRepository ?? throw new ArgumentNullException(nameof(refreshTokenRepository));
         _loginRateLimiter = loginRateLimiter ?? throw new ArgumentNullException(nameof(loginRateLimiter));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _deviceFlowHandler = deviceFlowHandler ?? throw new ArgumentNullException(nameof(deviceFlowHandler));
     }
 
     /// <summary>
@@ -97,6 +100,8 @@ public sealed class TokenIssuer : ITokenIssuer
                     await HandleClientCredentialsGrantAsync(request, cancellationToken),
                 Constants.GrantTypes.Password =>
                     await HandlePasswordGrantAsync(request, cancellationToken),
+                Constants.GrantTypes.DeviceCode =>
+                    await HandleDeviceCodeGrantAsync(request, cancellationToken),
                 _ => throw new AuthServerException(
                     Constants.ErrorCodes.UnsupportedGrantType,
                     $"Grant type '{request.GrantType}' is not supported",
@@ -404,6 +409,113 @@ public sealed class TokenIssuer : ITokenIssuer
 
         SecurityEventLog.RevokedRefreshTokenPresented(
             _logger, token.TokenId, token.UserId, token.ClientId, token.FamilyId, token.RevocationReason ?? "unspecified");
+    }
+
+    /// <summary>
+    /// Handles the device authorization grant (RFC 8628 section 3.4). Each poll maps to one of the
+    /// RFC error codes until the user approves; the approving poll consumes the device code and issues tokens.
+    /// </summary>
+    private async Task<TokenResponse> HandleDeviceCodeGrantAsync(
+        TokenRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null)
+            throw new ArgumentNullException(nameof(request));
+
+        if (!request.IsValidForGrantType(Constants.GrantTypes.DeviceCode))
+            throw new AuthServerException(
+                Constants.ErrorCodes.InvalidRequest,
+                "device_code is required",
+                400);
+
+        try
+        {
+            ArgumentNullException.ThrowIfNull(request.ClientId);
+            var client = await _clientRepository.GetActiveClientAsync(request.ClientId, cancellationToken);
+            if (client is null)
+                throw new InvalidClientException("Client not found or inactive");
+
+            if (!client.IsGrantTypeAllowed(Constants.GrantTypes.DeviceCode))
+                throw new UnauthorizedClientException("The client is not allowed to use the device code grant");
+
+            if (client.IsConfidential && string.IsNullOrWhiteSpace(request.ClientSecret))
+                throw new InvalidClientException("Client secret is required");
+
+            if (client.IsConfidential && !ValidateClientSecret(client, request.ClientSecret))
+                throw new InvalidClientException("Invalid client secret");
+
+            // Polling consumes the device code on approval, so the client binding is checked inside the handler
+            var poll = await _deviceFlowHandler.PollDeviceFlowAsync(request.DeviceCode!, request.ClientId, cancellationToken);
+
+            if (string.Equals(poll.Error, Constants.ErrorCodes.SlowDown, StringComparison.Ordinal))
+                throw new AuthServerException(Constants.ErrorCodes.SlowDown, "Polling too fast; increase the interval", 400);
+
+            switch (poll.Status)
+            {
+                case DeviceFlowStatus.Pending:
+                    throw new AuthServerException(
+                        Constants.ErrorCodes.AuthorizationPending,
+                        "The user has not yet approved the device",
+                        400);
+                case DeviceFlowStatus.Denied:
+                    throw new AuthServerException(Constants.ErrorCodes.AccessDenied, "The user denied the request", 400);
+                case DeviceFlowStatus.Expired:
+                    throw new AuthServerException(Constants.ErrorCodes.ExpiredToken, "The device code has expired", 400);
+                case DeviceFlowStatus.Approved:
+                    break;
+                default:
+                    throw new InvalidGrantException("Device code is invalid or has already been used");
+            }
+
+            var user = poll.UserId is null ? null : await _userRepository.GetByIdAsync(poll.UserId, cancellationToken);
+            if (user is null)
+                throw new AuthServerException(
+                    Constants.ErrorCodes.ServerError,
+                    "User not found",
+                    500);
+
+            var scopes = (poll.Scope ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var accessToken = GenerateAccessToken(user, request.ClientId, scopes, GetAccessTokenLifetime(client));
+            var refreshToken = await GenerateAndStoreRefreshTokenAsync(
+                user.UserId,
+                request.ClientId,
+                poll.Scope ?? "",
+                GetRefreshTokenLifetime(client),
+                cancellationToken);
+
+            // Idempotent: the poll already removed the session; this keeps the single-use contract explicit
+            await _deviceFlowHandler.CompleteDeviceFlowAsync(request.DeviceCode!, cancellationToken);
+
+            _logger.LogInformation(
+                "Device code grant successful: user={UserId}, client={ClientId}, scopes={Scopes}",
+                user.UserId,
+                request.ClientId,
+                poll.Scope);
+
+            return new TokenResponse
+            {
+                AccessToken = accessToken,
+                TokenType = Constants.TokenTypes.Bearer,
+                ExpiresIn = GetAccessTokenLifetime(client),
+                RefreshToken = refreshToken,
+                Scope = poll.Scope
+            };
+        }
+        catch (AuthServerException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Error handling device code grant");
+            throw new AuthServerException(
+                Constants.ErrorCodes.ServerError,
+                "Device code grant failed",
+                500,
+                null,
+                null,
+                ex);
+        }
     }
 
     /// <summary>

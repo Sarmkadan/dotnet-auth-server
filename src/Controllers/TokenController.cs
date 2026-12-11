@@ -61,6 +61,7 @@ public sealed class TokenController : ControllerBase
         [FromForm] string? password,
         [FromForm] string? scope,
         [FromForm] string? code_verifier,
+        [FromForm] string? device_code,
         CancellationToken cancellationToken)
     {
         try
@@ -83,6 +84,7 @@ public sealed class TokenController : ControllerBase
                 Password = password,
                 Scope = scope,
                 CodeVerifier = code_verifier,
+                DeviceCode = device_code,
                 IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString()
             };
 

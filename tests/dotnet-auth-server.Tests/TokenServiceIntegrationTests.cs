@@ -63,7 +63,8 @@ public sealed class TokenServiceIntegrationTests
             Mock.Of<IAuthorizationGrantRepository>(),
             Mock.Of<IRefreshTokenRepository>(),
             new LoginRateLimiter(_options, Mock.Of<ILogger<LoginRateLimiter>>()),
-            Mock.Of<ILogger<TokenIssuer>>());
+            Mock.Of<ILogger<TokenIssuer>>(),
+            new DeviceFlowHandler(new DeviceFlowSessionStore(), Mock.Of<ILogger<DeviceFlowHandler>>()));
     }
 
     [Fact]

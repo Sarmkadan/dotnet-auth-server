@@ -46,7 +46,7 @@ public static class DiscoveryDocumentBuilder
     private static Dictionary<string, object> BuildCommonFields(AuthServerOptions options)
     {
         var issuer = options.IssuerUrl;
-        return new Dictionary<string, object>
+        var document = new Dictionary<string, object>
         {
             ["issuer"] = issuer,
             ["authorization_endpoint"] = $"{issuer}/oauth/authorize",
@@ -62,5 +62,10 @@ public static class DiscoveryDocumentBuilder
             ["token_endpoint_auth_methods_supported"] = new[] { "client_secret_basic", "client_secret_post", "none" },
             ["code_challenge_methods_supported"] = new[] { Constants.PkceChallengeMethods.S256 },
         };
+
+        if (options.SupportsGrantType(Constants.GrantTypes.DeviceCode))
+            document["device_authorization_endpoint"] = $"{issuer}/oauth/device_authorization";
+
+        return document;
     }
 }

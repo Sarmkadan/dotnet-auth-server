@@ -44,6 +44,10 @@ public static class Constants
         /// The OAuth 2.0 token exchange grant type (RFC 8693).
         /// </summary>
         public const string TokenExchange = "urn:ietf:params:oauth:grant-type:token-exchange";
+        /// <summary>
+        /// The OAuth 2.0 device authorization grant type (RFC 8628).
+        /// </summary>
+        public const string DeviceCode = "urn:ietf:params:oauth:grant-type:device_code";
     }
 
     /// <summary>
@@ -327,5 +331,17 @@ public static class Constants
         /// The temporarily_unavailable OAuth error code.
         /// </summary>
         public const string TemporarilyUnavailable = "temporarily_unavailable";
+        /// <summary>
+        /// The authorization_pending error code (RFC 8628 section 3.5): the user has not yet approved the device.
+        /// </summary>
+        public const string AuthorizationPending = "authorization_pending";
+        /// <summary>
+        /// The slow_down error code (RFC 8628 section 3.5): the device polled faster than the advertised interval.
+        /// </summary>
+        public const string SlowDown = "slow_down";
+        /// <summary>
+        /// The expired_token error code (RFC 8628 section 3.5): the device code expired before approval.
+        /// </summary>
+        public const string ExpiredToken = "expired_token";
     }
 }

@@ -9,6 +9,7 @@ namespace DotnetAuthServer.Tests;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
+using DotnetAuthServer.Handlers;
 using DotnetAuthServer.Configuration;
 using DotnetAuthServer.Data.Repositories;
 using DotnetAuthServer.Domain.Entities;
@@ -54,7 +55,8 @@ public sealed class TokenIssuerPasswordGrantTests
             new Mock<IAuthorizationGrantRepository>().Object,
             new Mock<IRefreshTokenRepository>().Object,
             loginRateLimiter,
-            Mock.Of<ILogger<TokenIssuer>>());
+            Mock.Of<ILogger<TokenIssuer>>(),
+            new DeviceFlowHandler(new DeviceFlowSessionStore(), Mock.Of<ILogger<DeviceFlowHandler>>()));
     }
 
     [Fact]
