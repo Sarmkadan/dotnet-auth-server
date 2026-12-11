@@ -16,13 +16,14 @@ All three actions accept only `application/x-www-form-urlencoded` (`[Consumes]`)
 
 ## Constructor
 
-### `public TokenController(ITokenIssuer tokenIssuer, TokenIntrospectionHandler introspectionHandler, TokenRevocationHandler revocationHandler, ILogger<TokenController> logger)`
+### `public TokenController(ITokenIssuer tokenIssuer, TokenIntrospectionHandler introspectionHandler, TokenRevocationHandler revocationHandler, ClientAuthenticator clientAuthenticator, ILogger<TokenController> logger)`
 
 Created by the DI container.
 
 - `tokenIssuer` – used by `RequestToken`.
 - `introspectionHandler` – used by `IntrospectToken`.
 - `revocationHandler` – used by `RevokeToken`.
+- `clientAuthenticator` – authenticates the caller in all three actions.
 - `logger` – logs every caught exception at `Error` level.
 
 ## Endpoints
@@ -98,9 +99,9 @@ Requests that fail model binding or content-type checks before the action runs g
 
 ### `POST /oauth/token/introspect` and `POST /oauth/introspect`
 
-`public IActionResult IntrospectToken(...)`
+`public async Task<IActionResult> IntrospectToken(...)`
 
-Both routes map to the same action. Introspection is synchronous.
+Both routes map to the same action.
 
 #### Form parameters
 
@@ -108,11 +109,13 @@ Both routes map to the same action. Introspection is synchronous.
 |---|---|---|
 | `token` | `string?` | Required. The token to inspect. |
 | `token_type_hint` | `string?` | Bound but not used by the action. |
-| `client_id` | `string?` | Bound but not used by the action. The caller is not authenticated. |
-| `client_secret` | `string?` | Bound but not used by the action. |
+| `client_id` | `string?` | Client credentials, with `client_secret`. Required unless HTTP Basic is used. |
+| `client_secret` | `string?` | Client credentials, with `client_id`. |
 
 #### Responses
 
+- **No client credentials, a malformed Basic header, an unknown or inactive client, or a wrong secret:** `401 Unauthorized` with `WWW-Authenticate: Basic` and `{"error":"invalid_client",...}`. Authentication runs before the `token` check.
+- **Both Basic and form credentials:** `400 Bad Request` with `{"error":"invalid_request",...}`.
 - **Missing or whitespace `token`:** `400 Bad Request` with `{"error":"invalid_request","error_description":"token parameter is required"}`.
 - **Inactive token** (unknown, expired, or revoked): `200 OK` with `{"active": false}`.
 - **Active token:** `200 OK` with:
@@ -145,14 +148,16 @@ Both routes map to the same action.
 |---|---|---|
 | `token` | `string?` | Required. The refresh token or access token to revoke. |
 | `token_type_hint` | `string?` | Passed to the handler. |
-| `client_id` | `string?` | Bound but not used by the action. |
-| `client_secret` | `string?` | Bound but not used by the action. |
+| `client_id` | `string?` | Client credentials, with `client_secret`. Required unless HTTP Basic is used. |
+| `client_secret` | `string?` | Client credentials, with `client_id`. |
 
 #### Responses
 
+- **No client credentials, a malformed Basic header, an unknown or inactive client, or a wrong secret:** `401 Unauthorized` with `WWW-Authenticate: Basic` and `{"error":"invalid_client",...}`. Authentication runs before the `token` check.
+- **Both Basic and form credentials:** `400 Bad Request` with `{"error":"invalid_request",...}`.
 - **Missing or whitespace `token`:** `400 Bad Request` with `{"error":"invalid_request","error_description":"token parameter is required"}`. The action returns this before calling the handler. This differs from RFC 7009, which asks for `200` on invalid tokens. The `200` behavior below applies only to non-empty tokens.
 - **Any non-empty token:** `200 OK` with an empty body. The handler returns success whether or not the token exists, to prevent token enumeration.
-  - A refresh token is deleted from `IRefreshTokenRepository`.
+  - A refresh token is deleted from `IRefreshTokenRepository` only if it was issued to the authenticated client. A refresh token issued to another client is left in place and the response is still `200` (RFC 7009 section 2.1).
   - An access token is added to `RevokedTokenStore` by its `jti`, with its expiry. Only a JWT whose `jti` can be read is recorded.
   - Unknown tokens, and tokens whose revocation fails inside the handler, also return `200`.
 - **Unexpected exception:** `500` with `{"error":"server_error","error_description":"An unexpected error occurred"}`.
@@ -160,5 +165,5 @@ Both routes map to the same action.
 ## Notes
 
 - `IntrospectToken` and `RevokeToken` use the same catch-all pattern. Any exception they throw becomes the generic `500` body, and the middleware's `AuthServerException` mapping is not used for these actions either.
-- The `client_id` and `client_secret` parameters on the introspection and revocation endpoints are accepted but not checked. Any caller who knows a token can introspect or revoke it.
+- The introspection and revocation endpoints authenticate the caller with `ClientAuthenticator`. Public clients authenticate with `client_id` alone, so any caller who knows a public client's id can introspect any token. Access tokens are not checked against the caller's client id on revocation; only refresh tokens are.
 - These endpoints are listed in `RateLimitingOptions.SensitiveEndpoints` (`/oauth/token`, `/oauth/introspect`, `/oauth/revoke`). The rate limiter runs before the controller, so limits apply to them.

@@ -54,10 +54,18 @@ public sealed class TokenRevocationHandler
     /// Returns success regardless of token existence to prevent information disclosure.
     /// Per RFC 7009, servers MUST respond with 200 OK even for invalid tokens.
     /// </summary>
+    /// <param name="token">The token to revoke. Missing or blank values succeed without effect.</param>
+    /// <param name="tokenTypeHint">Optional hint about the token type; not used to choose the lookup order.</param>
+    /// <param name="cancellationToken">Token used to cancel the repository calls.</param>
+    /// <param name="requestingClientId">
+    /// The authenticated client making the request. When set, a refresh token issued to a different client is left
+    /// untouched and the call still reports success (RFC 7009 section 2.1). When <see langword="null"/>, no ownership check is made.
+    /// </param>
     public async Task<RevocationResult> RevokeTokenAsync(
         string? token,
         string? tokenTypeHint,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? requestingClientId = null)
     {
         if (string.IsNullOrWhiteSpace(token))
         {
@@ -74,6 +82,13 @@ public sealed class TokenRevocationHandler
             var refreshToken = await _refreshTokenRepository.GetByTokenHashAsync(tokenHash, cancellationToken);
             if (refreshToken is not null)
             {
+                if (requestingClientId is not null &&
+                    !string.Equals(refreshToken.ClientId, requestingClientId, StringComparison.Ordinal))
+                {
+                    _logger.LogWarning("Refresh token revocation refused: token was not issued to the requesting client");
+                    return new RevocationResult { Success = true, Revoked = false };
+                }
+
                 await _refreshTokenRepository.DeleteAsync(refreshToken, cancellationToken);
                 _logger.LogInformation("Refresh token revoked successfully");
                 return new RevocationResult { Success = true, Revoked = true };

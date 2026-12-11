@@ -9,6 +9,7 @@ namespace DotnetAuthServer.IntegrationTests;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -225,6 +226,151 @@ public sealed class OAuth2EndpointIntegrationTests
         var accessToken = root.GetProperty("access_token").GetString()!;
         var jwt = new JwtSecurityTokenHandler().ReadJwtToken(accessToken);
         Assert.Equal(ConfidentialScope, jwt.Claims.Single(c => c.Type == "scope").Value);
+    }
+
+    [Fact]
+    public async Task ClientCredentialsGrant_WithHttpBasicCredentials_IssuesToken()
+    {
+        // Arrange: the secret is random base64, so it contains characters that must be form-encoded in Basic credentials
+        await using var factory = new AuthServerWebApplicationFactory();
+        var clientSecret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
+        await SeedConfidentialClientAsync(factory, clientSecret);
+        using var http = factory.CreateClient();
+
+        // Act: the client authenticates only through the Authorization header
+        using var response = await PostWithBasicAsync(http, "/oauth/token", ConfidentialClientId, clientSecret, new Dictionary<string, string>
+        {
+            ["grant_type"] = "client_credentials",
+            ["scope"] = ConfidentialScope,
+        });
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("Bearer", document.RootElement.GetProperty("token_type").GetString());
+        Assert.False(string.IsNullOrEmpty(document.RootElement.GetProperty("access_token").GetString()));
+    }
+
+    [Fact]
+    public async Task Introspect_WithoutClientCredentials_IsRejectedWithInvalidClientAndBasicChallenge()
+    {
+        // Arrange: a real access token exists, so the only reason for rejection is the missing client authentication
+        await using var factory = new AuthServerWebApplicationFactory();
+        var clientSecret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
+        await SeedConfidentialClientAsync(factory, clientSecret);
+        using var http = factory.CreateClient();
+        using var issued = await PostTokenAsync(http, new Dictionary<string, string>
+        {
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = ConfidentialClientId,
+            ["client_secret"] = clientSecret,
+            ["scope"] = ConfidentialScope,
+        });
+        using var issuedBody = JsonDocument.Parse(await issued.Content.ReadAsStringAsync());
+        var accessToken = issuedBody.RootElement.GetProperty("access_token").GetString()!;
+
+        // Act: introspect without any client credentials
+        using var response = await http.PostAsync("/oauth/introspect", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["token"] = accessToken,
+        }));
+
+        // Assert: the token's claims are not disclosed, and the challenge is Basic (RFC 6749 section 5.2)
+        await AssertOAuthErrorAsync(response, HttpStatusCode.Unauthorized, "invalid_client");
+        Assert.Equal("Basic", response.Headers.WwwAuthenticate.Single().Scheme);
+    }
+
+    [Fact]
+    public async Task Revoke_RefreshTokenIssuedToAnotherClient_LeavesTokenValid()
+    {
+        // Arrange: the refresh token belongs to the test client; a different confidential client tries to revoke it
+        await using var factory = new AuthServerWebApplicationFactory();
+        await factory.SeedAsync();
+        var otherClientSecret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
+        await SeedConfidentialClientAsync(factory, otherClientSecret);
+        using var http = factory.CreateClient();
+        var refreshToken = await IssueRefreshTokenAsync(factory, http);
+
+        // Act: the other client authenticates correctly and presents the token
+        using var revoke = await PostWithBasicAsync(http, "/oauth/revoke", ConfidentialClientId, otherClientSecret, new Dictionary<string, string>
+        {
+            ["token"] = refreshToken,
+        });
+
+        // Assert: RFC 7009 section 2.1 - the request is answered with 200 but the token is not revoked
+        Assert.Equal(HttpStatusCode.OK, revoke.StatusCode);
+        using var refresh = await PostTokenAsync(http, RefreshForm(refreshToken));
+        Assert.Equal(HttpStatusCode.OK, refresh.StatusCode);
+    }
+
+    [Fact]
+    public async Task Revoke_RefreshTokenByIssuingClient_RevokesToken()
+    {
+        // Arrange: control case for the ownership check - the issuing client revokes its own token
+        await using var factory = new AuthServerWebApplicationFactory();
+        await factory.SeedAsync();
+        using var http = factory.CreateClient();
+        var refreshToken = await IssueRefreshTokenAsync(factory, http);
+
+        // Act
+        using var revoke = await http.PostAsync("/oauth/revoke", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["client_id"] = AuthServerWebApplicationFactory.ClientId,
+            ["token"] = refreshToken,
+        }));
+
+        // Assert: the token can no longer be redeemed
+        Assert.Equal(HttpStatusCode.OK, revoke.StatusCode);
+        using var refresh = await PostTokenAsync(http, RefreshForm(refreshToken));
+        await AssertOAuthErrorAsync(refresh, HttpStatusCode.BadRequest, "invalid_grant");
+    }
+
+    /// <summary>
+    /// Obtains a refresh token for the seeded public test client through the password grant.
+    /// </summary>
+    private static async Task<string> IssueRefreshTokenAsync(AuthServerWebApplicationFactory factory, HttpClient http)
+    {
+        using var response = await PostTokenAsync(http, new Dictionary<string, string>
+        {
+            ["grant_type"] = "password",
+            ["client_id"] = AuthServerWebApplicationFactory.ClientId,
+            ["username"] = AuthServerWebApplicationFactory.Username,
+            ["password"] = factory.Password,
+            ["scope"] = "profile",
+        });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.GetProperty("refresh_token").GetString()!;
+    }
+
+    private static Dictionary<string, string> RefreshForm(string refreshToken) => new()
+    {
+        ["grant_type"] = "refresh_token",
+        ["client_id"] = AuthServerWebApplicationFactory.ClientId,
+        ["refresh_token"] = refreshToken,
+    };
+
+    /// <summary>
+    /// Sends a form POST with HTTP Basic client credentials (RFC 6749 section 2.3.1). The client id and secret are
+    /// form-urlencoded before being base64-encoded.
+    /// </summary>
+    private static Task<HttpResponseMessage> PostWithBasicAsync(
+        HttpClient http,
+        string path,
+        string clientId,
+        string clientSecret,
+        IDictionary<string, string> form)
+    {
+        var encodedPair = Convert.ToBase64String(
+            Encoding.UTF8.GetBytes($"{Uri.EscapeDataString(clientId)}:{Uri.EscapeDataString(clientSecret)}"));
+
+        var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = new FormUrlEncodedContent(form),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", encodedPair);
+        return http.SendAsync(request);
     }
 
     private static string BuildAuthorizeUrl(string codeChallenge) =>

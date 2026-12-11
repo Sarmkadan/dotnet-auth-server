@@ -32,6 +32,7 @@ public sealed class TokenEndpointErrorTests
     {
         // Arrange
         await using var factory = new AuthServerWebApplicationFactory();
+        await SeedPublicClientAsync(factory);
         using var http = factory.CreateClient();
 
         // Act
@@ -49,6 +50,7 @@ public sealed class TokenEndpointErrorTests
     {
         // Arrange
         await using var factory = new AuthServerWebApplicationFactory();
+        await SeedPublicClientAsync(factory);
         using var http = factory.CreateClient();
 
         // Act
@@ -154,11 +156,13 @@ public sealed class TokenEndpointErrorTests
     {
         // Arrange
         await using var factory = new AuthServerWebApplicationFactory();
+        await SeedPublicClientAsync(factory);
         using var http = factory.CreateClient();
 
         // Act
         using var response = await PostFormAsync(http, path, new Dictionary<string, string>
         {
+            ["client_id"] = PublicClientId,
             ["token"] = "this-is-not-a-token",
         });
 
@@ -175,11 +179,13 @@ public sealed class TokenEndpointErrorTests
     {
         // Arrange
         await using var factory = new AuthServerWebApplicationFactory();
+        await SeedPublicClientAsync(factory);
         using var http = factory.CreateClient();
 
         // Act
         using var response = await PostFormAsync(http, path, new Dictionary<string, string>
         {
+            ["client_id"] = PublicClientId,
             ["token"] = "this-is-not-a-token",
         });
 

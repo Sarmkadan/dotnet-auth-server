@@ -11,6 +11,7 @@ using DotnetAuthServer.Configuration;
 using DotnetAuthServer.Domain.Models;
 using DotnetAuthServer.Exceptions;
 using DotnetAuthServer.Handlers;
+using DotnetAuthServer.Security;
 using DotnetAuthServer.Services;
 
 /// <summary>
@@ -23,6 +24,7 @@ public sealed class TokenController : ControllerBase
     private readonly ITokenIssuer _tokenIssuer;
     private readonly TokenIntrospectionHandler _introspectionHandler;
     private readonly TokenRevocationHandler _revocationHandler;
+    private readonly ClientAuthenticator _clientAuthenticator;
     private readonly ILogger<TokenController> _logger;
 
     /// <summary>
@@ -32,11 +34,13 @@ public sealed class TokenController : ControllerBase
         ITokenIssuer tokenIssuer,
         TokenIntrospectionHandler introspectionHandler,
         TokenRevocationHandler revocationHandler,
+        ClientAuthenticator clientAuthenticator,
         ILogger<TokenController> logger)
     {
         _tokenIssuer = tokenIssuer;
         _introspectionHandler = introspectionHandler;
         _revocationHandler = revocationHandler;
+        _clientAuthenticator = clientAuthenticator;
         _logger = logger;
     }
 
@@ -61,11 +65,17 @@ public sealed class TokenController : ControllerBase
     {
         try
         {
+            // Credentials are optional here: grants that need them are checked by TokenIssuer.
+            var authentication = await _clientAuthenticator.AuthenticateAsync(
+                HttpContext.Request, client_id, client_secret, requireCredentials: false, cancellationToken);
+            if (authentication.ErrorCode is not null)
+                return ClientAuthenticationFailure(authentication);
+
             var tokenRequest = new TokenRequest
             {
                 GrantType = grant_type,
-                ClientId = client_id,
-                ClientSecret = client_secret,
+                ClientId = authentication.ClientId ?? client_id,
+                ClientSecret = authentication.ClientSecret ?? client_secret,
                 Code = code,
                 RedirectUri = redirect_uri,
                 RefreshToken = refresh_token,
@@ -107,14 +117,20 @@ public sealed class TokenController : ControllerBase
     [HttpPost("/oauth/introspect")]
     [Consumes("application/x-www-form-urlencoded")]
     [Produces("application/json")]
-    public IActionResult IntrospectToken(
+    public async Task<IActionResult> IntrospectToken(
         [FromForm] string? token,
         [FromForm] string? token_type_hint,
         [FromForm] string? client_id,
-        [FromForm] string? client_secret)
+        [FromForm] string? client_secret,
+        CancellationToken cancellationToken)
     {
         try
         {
+            var authentication = await _clientAuthenticator.AuthenticateAsync(
+                HttpContext.Request, client_id, client_secret, requireCredentials: true, cancellationToken);
+            if (authentication.ErrorCode is not null)
+                return ClientAuthenticationFailure(authentication);
+
             if (string.IsNullOrWhiteSpace(token))
             {
                 return BadRequest(new
@@ -169,6 +185,11 @@ public sealed class TokenController : ControllerBase
     {
         try
         {
+            var authentication = await _clientAuthenticator.AuthenticateAsync(
+                HttpContext.Request, client_id, client_secret, requireCredentials: true, cancellationToken);
+            if (authentication.ErrorCode is not null)
+                return ClientAuthenticationFailure(authentication);
+
             if (string.IsNullOrWhiteSpace(token))
             {
                 return BadRequest(new
@@ -178,7 +199,8 @@ public sealed class TokenController : ControllerBase
                 });
             }
 
-            await _revocationHandler.RevokeTokenAsync(token, token_type_hint, cancellationToken);
+            await _revocationHandler.RevokeTokenAsync(
+                token, token_type_hint, cancellationToken, authentication.ClientId);
             return Ok();
         }
         catch (Exception ex)
@@ -190,5 +212,28 @@ public sealed class TokenController : ControllerBase
                 error_description = "An unexpected error occurred"
             });
         }
+    }
+
+    /// <summary>
+    /// Renders a failed client authentication as an RFC 6749 section 5.2 error. <c>invalid_client</c> is answered
+    /// with 401 and a <c>WWW-Authenticate: Basic</c> challenge; <c>invalid_request</c> with 400.
+    /// </summary>
+    private IActionResult ClientAuthenticationFailure(ClientAuthenticationResult authentication)
+    {
+        if (string.Equals(authentication.ErrorCode, Constants.ErrorCodes.InvalidClient, StringComparison.Ordinal))
+        {
+            Response.Headers.WWWAuthenticate = "Basic";
+            return StatusCode(401, new
+            {
+                error = authentication.ErrorCode,
+                error_description = authentication.ErrorDescription
+            });
+        }
+
+        return BadRequest(new
+        {
+            error = authentication.ErrorCode,
+            error_description = authentication.ErrorDescription
+        });
     }
 }
